@@ -36,7 +36,9 @@ app.use((req, res, next) => {
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
-
+app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), {
+  maxAge: '7d'
+}));
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: false,
   lastModified: false,
