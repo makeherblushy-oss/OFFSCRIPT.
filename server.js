@@ -15,16 +15,7 @@ const ownerRoutes = require('./routes/ownerRoutes');
 
 const app = express();
 
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin || origin.includes('telegram.org') || origin.includes('railway.app') || origin.includes('localhost')) {
-      return callback(null, true);
-    }
-    return callback(null, true);
-  },
-  credentials: true
-}));
-
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -86,7 +77,7 @@ async function processExpiredRequests() {
     for (const item of refundedItems) {
       await sendSafeMessage(
         item.client_id,
-        `⏳ Permintaan booking <code>${item.contract_code}</code> telah kedaluwarsa karena belum dikonfirmasi talent. Saldo <b>${item.price} ${env.CURRENCY_SYMBOL}</b> dikembalikan otomatis.`
+        `⏳ Permintaan booking <code>${item.contract_code}</code> kedaluwarsa. Saldo <b>${item.price} ${env.CURRENCY_SYMBOL}</b> dikembalikan otomatis.`
       );
     }
   } catch (err) {
