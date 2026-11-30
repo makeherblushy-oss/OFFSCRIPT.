@@ -59,30 +59,35 @@ window.OwnerPanelModule = (() => {
 
     const existingListHtml = talents.length === 0
       ? '<div class="empty-state" style="margin-bottom:14px;">Belum ada talent terdaftar. Tambahkan cast pertama di bawah.</div>'
-      : talents.map((t) => `
-          <div class="package-item">
-            <div>
-              <strong style="font-size:13px;">${escapeHtml(t.stage_name)}</strong>
-              <div class="section-meta">${escapeHtml(t.collection)} · Status: ${escapeHtml(t.status)}</div>
+      : talents.map((t) => {
+          const st = String(t.status || 'offline').toLowerCase();
+          return `
+            <div class="package-item">
+              <div>
+                <strong style="font-size:13px;">${escapeHtml(t.stage_name)}</strong>
+                <div class="section-meta">${escapeHtml(t.collection)} · ID: ${escapeHtml(t.telegram_id)}</div>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <select class="glass-input owner-status-select" data-id="${t.id}" style="padding:5px 8px; font-size:11px; width:auto;">
+                  <option value="available" ${st === 'available' ? 'selected' : ''}>● Online</option>
+                  <option value="busy" ${st === 'busy' ? 'selected' : ''}>◐ Busy</option>
+                  <option value="offline" ${st === 'offline' ? 'selected' : ''}>○ Offline</option>
+                </select>
+                <button type="button" class="btn-danger-ghost btn-del-talent" data-id="${t.id}" style="padding:6px 10px; font-size:11px;">
+                  Hapus
+                </button>
+              </div>
             </div>
-            <div style="display:flex; gap:6px;">
-              <button type="button" class="btn-glass-ghost btn-toggle-status" data-id="${t.id}" data-status="${t.status === 'available' ? 'offline' : 'available'}" style="padding:6px 10px; font-size:11px;">
-                ${t.status === 'available' ? 'Set Offline' : 'Set Online'}
-              </button>
-              <button type="button" class="btn-danger-ghost btn-del-talent" data-id="${t.id}" style="padding:6px 10px; font-size:11px;">
-                Hapus
-              </button>
-            </div>
-          </div>
-        `).join('');
+          `;
+        }).join('');
 
     renderStudioShell(`
       <div style="margin-bottom:16px;">${existingListHtml}</div>
 
       <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Tambah Talent Baru</h3>
       <form id="createTalentForm" class="form-stack" style="margin-bottom:18px;">
-        <input type="text" id="tStageName" class="glass-input" placeholder="Stage Name (contoh: Kaelen Vance)" required />
-        <input type="text" id="tTelegramId" class="glass-input" placeholder="Telegram ID Talent (angka, misal: 123456789)" required />
+        <input type="text" id="tStageName" class="glass-input" placeholder="Stage Name (contoh: Ken Parker)" required />
+        <input type="text" id="tTelegramId" class="glass-input" placeholder="Telegram ID Talent (angka, misal: 7923120047)" required />
         <input type="text" id="tUsername" class="glass-input" placeholder="Username Telegram tanpa @ (opsional)" />
         <select id="tCollection" class="glass-input">
           <option value="NEW WAVE">NEW WAVE</option>
@@ -93,7 +98,7 @@ window.OwnerPanelModule = (() => {
         </select>
         <input type="text" id="tTagline" class="glass-input" placeholder="Tagline singkat karakter..." required />
         <textarea id="tBio" class="glass-input" rows="2" placeholder="Deskripsi karakter, gaya ketik & boundaries..."></textarea>
-        <input type="text" id="tVibes" class="glass-input" placeholder="Vibe tags pisahkan koma (contoh: Slow-burn, Literate, Nocturnal)" />
+        <input type="text" id="tVibes" class="glass-input" placeholder="Vibe tags pisahkan koma (contoh: Slow-burn, Deadpan Humor, Nocturnal)" />
         <input type="number" id="tStartingPrice" class="glass-input" placeholder="Harga mulai (MUSE, contoh: 50)" value="50" min="1" required />
         <label class="section-meta">Foto Avatar Talent (JPG/PNG/WEBP):</label>
         <input type="file" id="tAvatarFile" accept="image/*" class="glass-input" />
@@ -106,21 +111,20 @@ window.OwnerPanelModule = (() => {
           <option value="">-- Pilih Talent --</option>
           ${talents.map((t) => `<option value="${t.id}">${escapeHtml(t.stage_name)}</option>`).join('')}
         </select>
-        <input type="text" id="pkgTitle" class="glass-input" placeholder="Nama Paket (contoh: Midnight Deep Talk · 60 Menit)" required />
-        <input type="number" id="pkgDuration" class="glass-input" placeholder="Durasi (menit, contoh: 60)" value="60" min="5" required />
-        <input type="number" id="pkgPrice" class="glass-input" placeholder="Harga (MUSE, contoh: 75)" value="75" min="1" required />
+        <input type="text" id="pkgTitle" class="glass-input" placeholder="Nama Paket (contoh: Midnight Drive & Random Talk · 45 Menit)" required />
+        <input type="number" id="pkgDuration" class="glass-input" placeholder="Durasi (menit, contoh: 45)" value="45" min="5" required />
+        <input type="number" id="pkgPrice" class="glass-input" placeholder="Harga (MUSE, contoh: 50)" value="50" min="1" required />
         <button type="submit" class="btn-glass-ghost btn-full">Tambah Paket Sesi</button>
       </form>
     `);
 
-    document.querySelectorAll('.btn-toggle-status').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+    document.querySelectorAll('.owner-status-select').forEach((sel) => {
+      sel.addEventListener('change', async () => {
         try {
-          await window.AgencyAPI.patch(`/api/owner/talents/${btn.dataset.id}`, {
-            status: btn.dataset.status
+          await window.AgencyAPI.patch(`/api/owner/talents/${sel.dataset.id}`, {
+            status: sel.value
           });
-          showToast('Status talent diperbarui.');
-          renderTalentsSection();
+          showToast(`Status talent diubah ke ${sel.value.toUpperCase()}.`);
           window.DiscoverModule?.loadTalents();
         } catch (err) {
           showToast(err.message);
@@ -188,7 +192,7 @@ window.OwnerPanelModule = (() => {
         await window.AgencyAPI.post('/api/owner/packages', {
           talentId: Number(document.getElementById('pkgTalentId').value),
           title: document.getElementById('pkgTitle').value.trim(),
-          durationMinutes: Number(document.getElementById('pkgDuration').value || 60),
+          durationMinutes: Number(document.getElementById('pkgDuration').value || 45),
           priceMuse: Number(document.getElementById('pkgPrice').value || 50)
         });
         showToast('Paket sesi berhasil ditambahkan!');
@@ -282,7 +286,7 @@ window.OwnerPanelModule = (() => {
           ${talents.map((t) => `<option value="${t.id}">${escapeHtml(t.stage_name)}</option>`).join('')}
         </select>
         <textarea id="mContent" class="glass-input" rows="3" placeholder="Tulis status atau catatan suasana hati talent..." required></textarea>
-        <input type="text" id="mTrackTitle" class="glass-input" placeholder="Judul lagu yang disematkan (opsional, misal: Chase Atlantic - Swim)" />
+        <input type="text" id="mTrackTitle" class="glass-input" placeholder="Judul lagu yang disematkan (opsional, misal: Hindia - Cincin)" />
         <button type="submit" class="btn-glass-primary btn-full">Publikasikan ke Lounge</button>
       </form>
     `);
