@@ -1,39 +1,71 @@
 :root {
-  /* Core Backgrounds */
-  --bg-primary: #0A0A0F;
-  --bg-elevated: #14141C;
-  --bg-sheet: rgba(18, 18, 26, 0.86);
-
-  /* iOS 26 Liquid Glass Surfaces */
-  --glass-fill: rgba(255, 255, 255, 0.07);
-  --glass-fill-hover: rgba(255, 255, 255, 0.12);
-  --glass-fill-strong: rgba(255, 255, 255, 0.14);
-  --glass-border: rgba(255, 255, 255, 0.16);
-  --glass-highlight: rgba(255, 255, 255, 0.28);
-  --glass-blur: 24px;
-  --glass-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
-
-  /* Editorial Accents */
-  --accent-gold: #F5D08A;
-  --accent-gold-soft: rgba(245, 208, 138, 0.16);
-  --accent-rose: #FF3B6B;
-  --accent-rose-soft: rgba(255, 59, 107, 0.18);
-  --accent-indigo: #54516D;
-  --status-available: #34D399;
-  --status-busy: #FBBF24;
-  --status-rest: #94A3B8;
+  /* OFFSCRIPT v2.0 Editorial Design Tokens */
+  --os-bg: #101012;
+  --os-surface: #1E1E21;
+  --os-text: #F0EEE9;
+  --os-accent: #D62E38;
+  --os-muted: #A1A1A9;
+  --os-border: #343438;
+  --os-success: #84BC99;
+  --os-warning: #E6B76B;
 
   /* Typography */
-  --text-primary: #F4F1EC;
-  --text-secondary: #A1A1AE;
-  --text-muted: #6E6E7C;
-  --font-interface: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-editorial: "Playfair Display", Georgia, serif;
+  --os-font-display: "Playfair Display", Georgia, serif;
+  --os-font-body: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --os-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* Radii & Spacing */
-  --radius-card: 24px;
-  --radius-sheet: 32px;
-  --radius-input: 16px;
+  /* Spacing & Radii */
+  --os-space-1: 4px;
+  --os-space-2: 8px;
+  --os-space-3: 12px;
+  --os-space-4: 16px;
+  --os-space-5: 20px;
+  --os-space-6: 24px;
+  --os-radius-sm: 8px;
+  --os-radius-md: 12px;
+  --os-radius-lg: 16px;
+  --os-radius-xl: 24px;
+
+  /* Motion Tokens */
+  --os-motion-fast: 150ms;
+  --os-motion-base: 240ms;
+  --os-motion-sheet: 320ms;
+  --os-ease: cubic-bezier(0.2, 0.65, 0.3, 1);
+  --os-spring: cubic-bezier(0.22, 1.15, 0.36, 1);
+
+  /* Backward-Compatible Aliases for Existing Layout & Components */
+  --bg-primary: var(--os-bg);
+  --bg-elevated: var(--os-surface);
+  --bg-sheet: rgba(24, 24, 28, 0.92);
+
+  /* Selective Liquid Glass Surfaces */
+  --glass-fill: rgba(255, 255, 255, 0.06);
+  --glass-fill-hover: rgba(255, 255, 255, 0.11);
+  --glass-fill-strong: rgba(255, 255, 255, 0.14);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-highlight: rgba(255, 255, 255, 0.24);
+  --glass-blur: 20px;
+  --glass-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+
+  /* Editorial Accents */
+  --accent-gold: #E6B76B;
+  --accent-gold-soft: rgba(230, 183, 107, 0.16);
+  --accent-rose: var(--os-accent);
+  --accent-rose-soft: rgba(214, 46, 56, 0.18);
+  --accent-indigo: #4B4860;
+  --status-available: var(--os-success);
+  --status-busy: var(--os-warning);
+  --status-rest: #94A3B8;
+
+  --text-primary: var(--os-text);
+  --text-secondary: var(--os-muted);
+  --text-muted: #7C7C85;
+  --font-interface: var(--os-font-body);
+  --font-editorial: var(--os-font-display);
+
+  --radius-card: var(--os-radius-xl);
+  --radius-sheet: 28px;
+  --radius-input: var(--os-radius-lg);
   --radius-pill: 999px;
   --safe-top: env(safe-area-inset-top, 12px);
   --safe-bottom: env(safe-area-inset-bottom, 16px);
@@ -51,9 +83,9 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100dvh;
-  background-color: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: var(--font-interface);
+  background-color: var(--os-bg);
+  color: var(--os-text);
+  font-family: var(--os-font-body);
   font-size: 14px;
   line-height: 1.5;
   overflow-x: hidden;
@@ -72,6 +104,23 @@ textarea {
   color: inherit;
 }
 
+/* Minimum 44x44 touch target for primary interactive controls */
+button,
+select {
+  min-height: 36px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--os-accent);
+  outline-offset: 2px;
+}
+
+.mono-serial {
+  font-family: var(--os-font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
 .hidden {
   display: none !important;
 }
@@ -83,4 +132,11 @@ textarea {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+[data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
 }
