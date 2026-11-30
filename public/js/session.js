@@ -1,29 +1,34 @@
 window.SessionModule = (() => {
-  const { state, escapeHtml, showToast, openSheet, closeSheet, updateBalanceUI, switchTab } = window.AgencyApp;
+  const { state, escapeHtml, showToast, openSheet, closeSheet, updateBalanceUI, switchTab, openReportSheet } = window.AgencyApp;
+
+  let allBookings = [];
+  let sessionFilter = 'active';
+  let countdownTimer = null;
 
   function openContractSheet(talent, pkg) {
     const b = talent.boundaries || {};
+    const pkgName = pkg.name || pkg.title || 'Session Package';
     const boundaryItems = [
       b.nsfw ? 'NSFW diizinkan sesuai batas' : 'No NSFW / konten seksual',
       b.call ? 'Call / VN diizinkan' : 'No Call / Voice Note',
       b.ooc_disclosure ? 'OOC terbuka' : 'No OOC personal disclosure',
-      `Mode respons: ${talent.response_mode.toUpperCase()} (${talent.active_hours})`
+      `Mode respons: ${String(talent.response_mode || 'async').toUpperCase()} (${talent.active_hours || 'Fleksibel'})`
     ];
 
     openSheet(`
       <span class="eyebrow">PRIVATE SESSION AGREEMENT</span>
       <h2 class="editorial-headline" style="font-size:22px;">The Agreement.</h2>
-      <p class="hero-caption">Tinjau dan setujui seluruh poin kontrak sebelum mengunci slot.</p>
+      <p class="hero-caption">Tinjau dan setujui seluruh poin kontrak sebelum mengunci slot escrow.</p>
 
       <div class="session-ticket" style="margin:12px 0;">
         <div class="ticket-header">
-          <span class="ticket-code">DRAFT CONTRACT</span>
-          <span class="ticket-code">${pkg.price_muse} ◈</span>
+          <span class="ticket-code">DRAFT TICKET</span>
+          <span class="ticket-code">${Number(pkg.price_muse).toLocaleString('id-ID')} ◈</span>
         </div>
         <div style="font-size:12px; display:grid; gap:4px;">
           <div><strong>Companion:</strong> ${escapeHtml(talent.stage_name)} (${escapeHtml(talent.collection)})</div>
-          <div><strong>Paket:</strong> ${escapeHtml(pkg.name)} (${pkg.duration_minutes} menit)</div>
-          <div><strong>Jam Aktif:</strong> ${escapeHtml(talent.active_hours)}</div>
+          <div><strong>Paket:</strong> ${escapeHtml(pkgName)} (${pkg.duration_minutes} menit)</div>
+          <div><strong>Jam Aktif:</strong> ${escapeHtml(talent.active_hours || 'Fleksibel')}</div>
           <div><strong>Batasan:</strong> ${escapeHtml(boundaryItems.join(' · '))}</div>
         </div>
       </div>
@@ -43,7 +48,7 @@ window.SessionModule = (() => {
       </label>
       <label class="consent-box">
         <input type="checkbox" class="contract-chk" />
-        <span>Saya memahami ketentuan pembatalan, refund otomatis 15 menit, dan pelaporan.</span>
+        <span>Saya memahami ketentuan escrow, refund otomatis 15 menit jika belum dikonfirmasi, dan pelaporan.</span>
       </label>
       <label class="consent-box">
         <input type="checkbox" class="contract-chk" />
@@ -52,7 +57,7 @@ window.SessionModule = (() => {
 
       <div class="section-meta" id="consentCounter" style="margin:8px 0 12px;">0/4 Persetujuan Dicentang</div>
       <button class="btn-glass-primary btn-full" id="confirmBookingBtn" type="button" disabled>
-        Konfirmasi & Hold ${pkg.price_muse} ◈
+        Konfirmasi & Escrow ${Number(pkg.price_muse).toLocaleString('id-ID')} ◈
       </button>
     `);
 
@@ -70,45 +75,90 @@ window.SessionModule = (() => {
 
     submitBtn.addEventListener('click', async () => {
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Memproses Kontrak...';
+      submitBtn.textContent = 'Memproses Escrow...';
 
       try {
-        const clientNotes = document.getElementById('contractNotesInput').value;
-        const res = await window.AgencyAPI.post('/api/bookings', {
-          talentId: talent.id,
-          packageId: pkg.id,
-          clientNotes,
-          consentAccepted: true
-        });
+        const clientNotes = document.getElementById('contractNotesInput').value.trim();
+        const idempotencyKey = window.AgencyAPI.createIdempotencyKey('booking');
+        const res = await window.AgencyAPI.post(
+          '/api/bookings',
+          {
+            talentId: talent.id,
+            packageId: pkg.id,
+            clientNotes,
+            consentAccepted: true
+          },
+          { idempotencyKey }
+        );
 
-        updateBalanceUI((state.user?.museBalance ?? 0) - pkg.price_muse);
+        const nextAvail = typeof res.balance === 'number'
+          ? res.balance
+          : Math.max(0, (state.user?.museBalance ?? 0) - Number(pkg.price_muse));
+        const nextReserved = typeof res.reservedBalance === 'number'
+          ? res.reservedBalance
+          : (state.user?.reservedBalance ?? 0) + Number(pkg.price_muse);
+
+        updateBalanceUI(nextAvail, nextReserved);
         closeSheet();
-        showToast(res.message);
+        showToast(res.message || 'Permintaan sesi berhasil dikirim!');
         switchTab('sessions');
       } catch (err) {
         showToast(err.message);
         submitBtn.disabled = false;
-        submitBtn.textContent = `Konfirmasi & Hold ${pkg.price_muse} ◈`;
+        submitBtn.textContent = `Konfirmasi & Escrow ${Number(pkg.price_muse).toLocaleString('id-ID')} ◈`;
       }
     });
+  }
+
+  function startLiveCountdowns() {
+    clearInterval(countdownTimer);
+    const updateAll = () => {
+      document.querySelectorAll('[data-ends-at]').forEach((el) => {
+        const endsAt = new Date(el.dataset.endsAt).getTime();
+        const diff = Math.max(0, Math.floor((endsAt - Date.now()) / 1000));
+        const mins = String(Math.floor(diff / 60)).padStart(2, '0');
+        const secs = String(diff % 60).padStart(2, '0');
+        el.textContent = diff > 0 ? `Sisa Waktu ${mins}:${secs}` : 'Waktu Sesi Habis';
+      });
+    };
+    updateAll();
+    countdownTimer = setInterval(updateAll, 1000);
+  }
+
+  function renderFilteredBookings() {
+    const container = document.getElementById('bookingsList');
+    if (!container) return;
+
+    const activeStatuses = ['requested', 'reschedule_proposed', 'confirmed', 'active', 'paused', 'disputed'];
+    const filtered = allBookings.filter((b) => {
+      if (sessionFilter === 'active') return activeStatuses.includes(b.status);
+      if (sessionFilter === 'history') return !activeStatuses.includes(b.status);
+      return true;
+    });
+
+    if (!filtered.length) {
+      container.innerHTML = `<div class="empty-state">${
+        sessionFilter === 'active'
+          ? 'Tidak ada sesi aktif atau mendatang. Pilih companion di tab Discover.'
+          : 'Belum ada riwayat tiket sesi.'
+      }</div>`;
+      return;
+    }
+
+    container.innerHTML = filtered.map((b) => renderTicketCard(b)).join('');
+    bindTicketActions();
+    startLiveCountdowns();
   }
 
   async function loadBookings() {
     const container = document.getElementById('bookingsList');
     if (!container) return;
-    container.innerHTML = '<div class="empty-state">Memuat kontrak & tiket sesi...</div>';
+    container.innerHTML = '<div class="skeleton-row"></div><div class="skeleton-row"></div>';
 
     try {
       const data = await window.AgencyAPI.get('/api/bookings');
-      const list = data.bookings || [];
-
-      if (!list.length) {
-        container.innerHTML = '<div class="empty-state">Belum ada kontrak sesi. Pilih companion di tab Discover.</div>';
-        return;
-      }
-
-      container.innerHTML = list.map((b) => renderTicketCard(b)).join('');
-      bindTicketActions();
+      allBookings = data.bookings || [];
+      renderFilteredBookings();
     } catch (err) {
       container.innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
     }
@@ -116,12 +166,13 @@ window.SessionModule = (() => {
 
   function renderTicketCard(b) {
     const isClient = String(b.client_id) === String(state.user?.telegramId);
+    const pkgName = b.package_name || b.package_snapshot?.name || 'Session Package';
     const contactHtml = b.unlocked_talent_username
       ? `<a class="btn-glass-ghost" href="https://t.me/${escapeHtml(b.unlocked_talent_username)}" target="_blank" rel="noopener">💬 PM @${escapeHtml(b.unlocked_talent_username)}</a>`
       : '';
 
     const actions = [];
-    if (['requested', 'confirmed'].includes(b.status)) {
+    if (['requested', 'reschedule_proposed', 'confirmed'].includes(b.status)) {
       actions.push(`<button class="btn-danger-ghost session-act-btn" data-id="${b.id}" data-act="cancel" type="button">Batalkan</button>`);
     }
     if (b.status === 'confirmed') {
@@ -139,10 +190,11 @@ window.SessionModule = (() => {
     if (isClient && ['completed', 'settled'].includes(b.status) && !b.review_rating) {
       actions.push(`<button class="btn-glass-ghost review-open-btn" data-id="${b.id}" data-name="${escapeHtml(b.stage_name)}" type="button">★ Tulis Ulasan</button>`);
     }
+    actions.push(`<button class="btn-glass-ghost report-ticket-btn" data-id="${b.id}" type="button">Report</button>`);
 
-    const timeInfo = b.ends_at && b.status === 'active'
-      ? `Berakhir: ${new Date(b.ends_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB`
-      : `Durasi: ${b.duration_minutes} menit`;
+    const countdownHtml = b.ends_at && b.status === 'active'
+      ? `<div class="ticket-countdown" data-ends-at="${escapeHtml(b.ends_at)}">Memuat timer...</div>`
+      : '';
 
     return `
       <article class="session-ticket">
@@ -151,9 +203,10 @@ window.SessionModule = (() => {
           <span class="status-badge">${escapeHtml(b.status.toUpperCase())}</span>
         </div>
         <div style="margin-bottom:10px;">
-          <h3 style="font-family:var(--font-editorial); font-size:18px;">${escapeHtml(b.stage_name)}</h3>
-          <div class="section-meta">${escapeHtml(b.package_name)} · ${b.price} ◈ · ${timeInfo}</div>
-          ${b.review_rating ? `<div class="talent-price-tag">Ulasan Anda: ★ ${b.review_rating}/5</div>` : ''}
+          <h3 style="font-family:var(--os-font-display); font-size:18px;">${escapeHtml(b.stage_name)}</h3>
+          <div class="section-meta">${escapeHtml(pkgName)} · <span class="mono-serial">${b.price} ◈</span> · ${b.duration_minutes} menit</div>
+          ${countdownHtml}
+          ${b.review_rating ? `<div class="talent-price-tag" style="margin-top:4px;">Ulasan Anda: ★ ${b.review_rating}/5</div>` : ''}
         </div>
         <div class="hero-actions">
           ${contactHtml}
@@ -171,15 +224,17 @@ window.SessionModule = (() => {
         if (action === 'stop_safety' && !confirm('Aktifkan sinyal darurat STOP untuk menghentikan sesi dan melaporkan ke moderasi?')) {
           return;
         }
+        btn.disabled = true;
         try {
-          await window.AgencyAPI.post(`/api/bookings/${id}/action`, { action });
-          showToast(`Status kontrak diperbarui (${action}).`);
-          if (action === 'cancel') {
-            const me = await window.AgencyAPI.get('/api/public/me');
-            updateBalanceUI(me.user.museBalance);
-          }
+          const idempotencyKey = window.AgencyAPI.createIdempotencyKey(`session_${action}`);
+          await window.AgencyAPI.post(`/api/bookings/${id}/action`, { action }, { idempotencyKey });
+          showToast(`Status tiket diperbarui (${action}).`);
+
+          const me = await window.AgencyAPI.get('/api/public/me');
+          updateBalanceUI(me.user.museBalance, me.user.reservedBalance || 0);
           loadBookings();
         } catch (err) {
+          btn.disabled = false;
           showToast(err.message);
         }
       });
@@ -187,6 +242,10 @@ window.SessionModule = (() => {
 
     document.querySelectorAll('.review-open-btn').forEach((btn) => {
       btn.addEventListener('click', () => openReviewSheet(btn.dataset.id, btn.dataset.name));
+    });
+
+    document.querySelectorAll('.report-ticket-btn').forEach((btn) => {
+      btn.addEventListener('click', () => openReportSheet('contract', btn.dataset.id));
     });
   }
 
@@ -220,6 +279,23 @@ window.SessionModule = (() => {
         showToast(err.message);
       }
     });
+  }
+
+  function bindSessionTabFilters() {
+    document.querySelectorAll('#sessionFilterTabs .pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        document.querySelectorAll('#sessionFilterTabs .pill').forEach((p) => p.classList.remove('active'));
+        pill.classList.add('active');
+        sessionFilter = pill.dataset.sessionFilter || 'active';
+        renderFilteredBookings();
+      });
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bindSessionTabFilters);
+  } else {
+    bindSessionTabFilters();
   }
 
   return {
