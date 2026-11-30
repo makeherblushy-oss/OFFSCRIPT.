@@ -8,9 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/tokens.css" />
-  <link rel="stylesheet" href="/css/layout.css" />
-  <link rel="stylesheet" href="/css/components.css" />
+  <link rel="stylesheet" href="/css/tokens.css?v=6" />
+  <link rel="stylesheet" href="/css/layout.css?v=6" />
+  <link rel="stylesheet" href="/css/components.css?v=6" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -19,7 +19,6 @@
     <div class="orb orb-indigo"></div>
   </div>
 
-  <!-- Top Editorial Header -->
   <header class="glass-header">
     <div class="brand-block">
       <span class="brand-title" id="headerAgencyName">OFFSCRIPT.</span>
@@ -31,9 +30,7 @@
     </button>
   </header>
 
-  <!-- Main Viewport -->
   <main class="app-container" id="appMain">
-    <!-- TAB 1: DISCOVER -->
     <section class="tab-view active" id="view-discover">
       <div class="hero-glass-card">
         <span class="eyebrow">CURATED COMPANIONSHIP</span>
@@ -62,7 +59,6 @@
       <div class="talent-grid" id="talentGrid"></div>
     </section>
 
-    <!-- TAB 2: LOUNGE -->
     <section class="tab-view" id="view-lounge">
       <div class="section-row">
         <h2 class="section-heading">Moments & Notes</h2>
@@ -71,7 +67,6 @@
       <div class="moments-list" id="momentsList"></div>
     </section>
 
-    <!-- TAB 3: SESSIONS -->
     <section class="tab-view" id="view-sessions">
       <div class="section-row">
         <h2 class="section-heading">Contracts & Tickets</h2>
@@ -80,7 +75,6 @@
       <div class="bookings-list" id="bookingsList"></div>
     </section>
 
-    <!-- TAB 4: YOU -->
     <section class="tab-view" id="view-you">
       <div class="wallet-hero-card">
         <span class="eyebrow">PERSONAL WALLET</span>
@@ -110,7 +104,6 @@
     </section>
   </main>
 
-  <!-- Floating iOS 26 Liquid Glass Pill Dock -->
   <nav class="glass-dock" aria-label="Main Navigation">
     <button class="dock-item active" data-tab="discover" type="button">
       <span class="dock-icon">✦</span>
@@ -130,26 +123,40 @@
     </button>
   </nav>
 
-  <!-- Bottom Sheet & Modals Container -->
   <div class="sheet-backdrop hidden" id="sheetBackdrop">
     <div class="liquid-sheet" id="sheetContent"></div>
   </div>
 
-  <!-- Full-Screen .webm Gift Overlay -->
   <div class="gift-overlay hidden" id="giftOverlay">
     <video id="giftWebmPlayer" autoplay loop muted playsinline></video>
     <div class="gift-overlay-caption" id="giftOverlayCaption"></div>
     <button class="btn-glass-ghost" id="closeGiftOverlayBtn" type="button">Tutup Animasi</button>
   </div>
 
-  <!-- Toast Notification -->
   <div class="glass-toast hidden" id="glassToast"></div>
 
-  <script src="/js/api.js"></script>
-  <script src="/js/app.js"></script>
-  <script src="/js/discover.js"></script>
-  <script src="/js/session.js"></script>
-  <script src="/js/wallet.js"></script>
-  <script src="/js/ownerPanel.js"></script>
+  <script>
+    window.__bootErrors = [];
+    window.addEventListener('error', function (e) {
+      window.__bootErrors.push((e.filename || 'inline').split('/').pop() + ':' + e.lineno + ' -> ' + e.message);
+    });
+  </script>
+  <script src="/js/api.js?v=6"></script>
+  <script src="/js/app.js?v=6"></script>
+  <script src="/js/discover.js?v=6"></script>
+  <script src="/js/session.js?v=6"></script>
+  <script src="/js/wallet.js?v=6"></script>
+  <script src="/js/ownerPanel.js?v=6"></script>
+  <script>
+    setTimeout(function () {
+      var grid = document.getElementById('talentGrid');
+      if (!window.AgencyApp && grid) {
+        var msg = window.__bootErrors.length
+          ? window.__bootErrors.join(' | ')
+          : 'app.js gagal dimuat (cek isi /js/app.js di GitHub)';
+        grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;color:#FCA5A5;">' + msg + '</div>';
+      }
+    }, 1200);
+  </script>
 </body>
 </html>
