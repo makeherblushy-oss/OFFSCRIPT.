@@ -10,17 +10,24 @@ const MAX_AUTH_AGE_SECONDS = 86400; // 24 jam
  */
 function verifyTelegramInitData(rawInitData) {
   if (!rawInitData || typeof rawInitData !== 'string') {
-    return null;
+    return { user: null, reason: 'EMPTY_INIT_DATA' };
+  }
+
+  const botToken = String(env.BOT_TOKEN || '').trim();
+  if (!botToken) {
+    return { user: null, reason: 'MISSING_BOT_TOKEN' };
   }
 
   const urlParams = new URLSearchParams(rawInitData);
   const hash = urlParams.get('hash');
-  if (!hash) return null;
+  if (!hash) {
+    return { user: null, reason: 'MISSING_HASH' };
+  }
 
   const authDate = parseInt(urlParams.get('auth_date') || '0', 10);
   const nowSeconds = Math.floor(Date.now() / 1000);
   if (!authDate || nowSeconds - authDate > MAX_AUTH_AGE_SECONDS) {
-    return null;
+    return { user: null, reason: 'EXPIRED_AUTH_DATE' };
   }
 
   const dataCheckArr = [];
@@ -34,7 +41,7 @@ function verifyTelegramInitData(rawInitData) {
 
   const secretKey = crypto
     .createHmac('sha256', 'WebAppData')
-    .update(env.BOT_TOKEN)
+    .update(botToken)
     .digest();
 
   const computedHash = crypto
@@ -48,16 +55,18 @@ function verifyTelegramInitData(rawInitData) {
     hashBuffer.length !== computedBuffer.length ||
     !crypto.timingSafeEqual(hashBuffer, computedBuffer)
   ) {
-    return null;
+    return { user: null, reason: 'HASH_MISMATCH' };
   }
 
   const userJson = urlParams.get('user');
-  if (!userJson) return null;
+  if (!userJson) {
+    return { user: null, reason: 'MISSING_USER_PAYLOAD' };
+  }
 
   try {
-    return JSON.parse(userJson);
+    return { user: JSON.parse(userJson), reason: null };
   } catch {
-    return null;
+    return { user: null, reason: 'INVALID_USER_JSON' };
   }
 }
 
@@ -67,13 +76,16 @@ function verifyTelegramInitData(rawInitData) {
 async function telegramAuth(req, res, next) {
   try {
     const rawInitData = req.headers['x-telegram-init-data'];
-    const tgUser = verifyTelegramInitData(rawInitData);
+    const { user: tgUser, reason } = verifyTelegramInitData(rawInitData);
 
     if (!tgUser || !tgUser.id) {
+      console.warn(
+        `[AUTH REJECTED] path=${req.originalUrl} reason=${reason} len=${rawInitData ? rawInitData.length : 0}`
+      );
       return res.status(401).json({
         ok: false,
         error: 'UNAUTHORIZED',
-        message: 'Sesi Telegram tidak valid atau telah kedaluwarsa. Buka ulang aplikasi dari bot.'
+        message: `Sesi Telegram tidak valid (${reason}). Buka ulang aplikasi dari tombol di chat bot.`
       });
     }
 
