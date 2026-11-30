@@ -228,12 +228,16 @@ window.AgencyApp = (() => {
     } catch (err) {
       showToast(err.message);
       if (grid) {
-        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escapeHtml(err.message)}</div>`;
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;color:#FCA5A5;">${escapeHtml(err.message)}</div>`;
       }
     }
   }
 
-  document.addEventListener('DOMContentLoaded', init);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
 
   return {
     state,
