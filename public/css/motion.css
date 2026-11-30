@@ -1,0 +1,71 @@
+/* OFFSCRIPT. Motion System & Accessibility Rules */
+.os-pressable {
+  transition: transform var(--os-motion-fast) ease-out, opacity var(--os-motion-fast) ease-out;
+  touch-action: manipulation;
+}
+
+.os-pressable:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.os-page-enter {
+  animation: os-page-in var(--os-motion-base) var(--os-ease) both;
+}
+
+.os-sheet-enter {
+  animation: os-sheet-in var(--os-motion-sheet) var(--os-spring) both;
+}
+
+@keyframes os-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes os-balance-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.06); color: var(--os-success); }
+  100% { transform: scale(1); }
+}
+
+.os-balance-updated {
+  animation: os-balance-pop 450ms var(--os-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .os-page-enter,
+  .os-sheet-enter,
+  .os-balance-updated {
+    animation: none !important;
+  }
+  .os-pressable {
+    transition: none !important;
+  }
+  .os-pressable:active:not(:disabled) {
+    transform: none !important;
+  }
+  .orb,
+  .eq-bars span,
+  .status-dot.available {
+    animation: none !important;
+  }
+}
+
+[data-motion="off"] .os-page-enter,
+[data-motion="off"] .os-sheet-enter,
+[data-motion="off"] .os-balance-updated,
+[data-motion="off"] .orb,
+[data-motion="off"] .eq-bars span,
+[data-motion="off"] .status-dot.available {
+  animation: none !important;
+}
+
+[data-motion="off"] .os-pressable {
+  transition: none !important;
+  transform: none !important;
+}
