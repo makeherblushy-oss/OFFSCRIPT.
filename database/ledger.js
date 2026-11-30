@@ -1,23 +1,64 @@
+const crypto = require('crypto');
 const env = require('../config/env');
 const { withTransaction } = require('./db');
 
 /**
- * Mengubah saldo MUSE Credits secara atomic (bisa positif untuk tambah, negatif untuk potong)
- * dan mencatat mutasi ke tabel immutable wallet_ledger.
+ * Helper untuk mendapatkan tanggal bisnis (YYYY-MM-DD) berdasarkan timezone klub (default Asia/Jakarta)
+ */
+function getBusinessDateString(date = new Date()) {
+  const tz = env.CLUB_TIMEZONE || 'Asia/Jakarta';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(date);
+}
+
+/**
+ * Mengubah saldo MUSE Credits ('available' atau 'reserved') secara atomic
+ * dengan dukungan idempotencyKey dan pencatatan append-only ke wallet_ledger.
  */
 async function mutateMuseBalance(client, {
   telegramId,
   amount,
+  balanceType = 'available',
   txType,
   referenceId = null,
-  description = ''
+  description = '',
+  idempotencyKey = null,
+  txGroupId = null
 }) {
   if (!Number.isInteger(amount) || amount === 0) {
     throw new Error('INVALID_AMOUNT');
   }
+  if (!['available', 'reserved'].includes(balanceType)) {
+    throw new Error('INVALID_BALANCE_TYPE');
+  }
 
+  // 1. Cek idempotency jika key disertakan
+  if (idempotencyKey) {
+    const existingLedger = await client.query(
+      'SELECT * FROM wallet_ledger WHERE idempotency_key = $1',
+      [idempotencyKey]
+    );
+    if (existingLedger.rowCount > 0) {
+      const userSnap = await client.query(
+        'SELECT muse_balance, reserved_balance FROM users WHERE telegram_id = $1',
+        [telegramId]
+      );
+      return {
+        balance: userSnap.rows[0]?.muse_balance ?? 0,
+        reservedBalance: userSnap.rows[0]?.reserved_balance ?? 0,
+        entry: existingLedger.rows[0],
+        idempotentReplay: true
+      };
+    }
+  }
+
+  // 2. Lock baris user
   const userRes = await client.query(
-    'SELECT muse_balance, is_banned FROM users WHERE telegram_id = $1 FOR UPDATE',
+    'SELECT muse_balance, reserved_balance, is_banned FROM users WHERE telegram_id = $1 FOR UPDATE',
     [telegramId]
   );
 
@@ -26,40 +67,194 @@ async function mutateMuseBalance(client, {
   }
 
   const user = userRes.rows[0];
-  if (user.is_banned) {
+  if (user.is_banned && amount > 0 && txType !== 'escrow_release') {
     throw new Error('USER_BANNED');
   }
 
-  const newBalance = user.muse_balance + amount;
-  if (newBalance < 0) {
-    throw new Error('INSUFFICIENT_MUSE');
+  let newAvailable = user.muse_balance;
+  let newReserved = user.reserved_balance;
+  let balanceAfter = 0;
+
+  if (balanceType === 'available') {
+    newAvailable = user.muse_balance + amount;
+    if (newAvailable < 0) {
+      throw new Error('INSUFFICIENT_MUSE');
+    }
+    balanceAfter = newAvailable;
+  } else {
+    newReserved = user.reserved_balance + amount;
+    if (newReserved < 0) {
+      throw new Error('INSUFFICIENT_RESERVED_MUSE');
+    }
+    balanceAfter = newReserved;
   }
 
   await client.query(
-    'UPDATE users SET muse_balance = $1, updated_at = NOW() WHERE telegram_id = $2',
-    [newBalance, telegramId]
+    `UPDATE users 
+     SET muse_balance = $1, reserved_balance = $2, updated_at = NOW() 
+     WHERE telegram_id = $3`,
+    [newAvailable, newReserved, telegramId]
   );
 
   const ledgerRes = await client.query(
-    `INSERT INTO wallet_ledger (telegram_id, amount, balance_after, tx_type, reference_id, description)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO wallet_ledger (
+       tx_group_id, idempotency_key, telegram_id, balance_type, 
+       amount, balance_after, tx_type, reference_id, description
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING *`,
-    [telegramId, amount, newBalance, txType, referenceId, description]
+    [txGroupId, idempotencyKey, telegramId, balanceType, amount, balanceAfter, txType, referenceId, description]
   );
 
   return {
-    balance: newBalance,
-    entry: ledgerRes.rows[0]
+    balance: newAvailable,
+    reservedBalance: newReserved,
+    entry: ledgerRes.rows[0],
+    idempotentReplay: false
   };
 }
 
 /**
- * Klaim bonus harian MUSE (1x per 24 jam, tanpa penalti streak jika terlewat)
+ * Menahan saldo MUSE saat booking diajukan (Debit available -> Credit reserved)
+ */
+async function holdEscrowMuse(client, { telegramId, amount, contractCode, idempotencyKey }) {
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error('INVALID_AMOUNT');
+  }
+
+  const groupId = crypto.randomUUID();
+  const baseKey = idempotencyKey || `hold:${contractCode}:${telegramId}`;
+
+  const debitRes = await mutateMuseBalance(client, {
+    telegramId,
+    amount: -amount,
+    balanceType: 'available',
+    txType: 'escrow_hold',
+    referenceId: contractCode,
+    description: `Escrow hold untuk reservasi ${contractCode}`,
+    idempotencyKey: `${baseKey}:debit`,
+    txGroupId: groupId
+  });
+
+  const creditRes = await mutateMuseBalance(client, {
+    telegramId,
+    amount: amount,
+    balanceType: 'reserved',
+    txType: 'escrow_hold',
+    referenceId: contractCode,
+    description: `Dana ditahan untuk reservasi ${contractCode}`,
+    idempotencyKey: `${baseKey}:credit`,
+    txGroupId: groupId
+  });
+
+  return {
+    balance: creditRes.balance,
+    reservedBalance: creditRes.reservedBalance,
+    txGroupId: groupId
+  };
+}
+
+/**
+ * Melepaskan saldo escrow kembali ke available (Decline / Expired / Refund)
+ */
+async function releaseEscrowMuse(client, { telegramId, amount, contractCode, reason = 'Reservasi dibatalkan', idempotencyKey }) {
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error('INVALID_AMOUNT');
+  }
+
+  const groupId = crypto.randomUUID();
+  const baseKey = idempotencyKey || `release:${contractCode}:${telegramId}`;
+
+  await mutateMuseBalance(client, {
+    telegramId,
+    amount: -amount,
+    balanceType: 'reserved',
+    txType: 'escrow_release',
+    referenceId: contractCode,
+    description: `Pelepasan escrow ${contractCode}: ${reason}`,
+    idempotencyKey: `${baseKey}:debit`,
+    txGroupId: groupId
+  });
+
+  const creditRes = await mutateMuseBalance(client, {
+    telegramId,
+    amount: amount,
+    balanceType: 'available',
+    txType: 'escrow_release',
+    referenceId: contractCode,
+    description: `Pengembalian dana ${contractCode}: ${reason}`,
+    idempotencyKey: `${baseKey}:credit`,
+    txGroupId: groupId
+  });
+
+  return {
+    balance: creditRes.balance,
+    reservedBalance: creditRes.reservedBalance,
+    txGroupId: groupId
+  };
+}
+
+/**
+ * Menyelesaikan pembayaran sesi selesai (Debit reserved client -> Credit available talent)
+ */
+async function settleEscrowMuse(client, {
+  clientId,
+  talentTelegramId,
+  totalAmount,
+  talentPayoutAmount,
+  contractCode,
+  idempotencyKey
+}) {
+  if (!Number.isInteger(totalAmount) || totalAmount <= 0 || !Number.isInteger(talentPayoutAmount) || talentPayoutAmount < 0) {
+    throw new Error('INVALID_AMOUNT');
+  }
+  if (talentPayoutAmount > totalAmount) {
+    throw new Error('PAYOUT_EXCEEDS_ESCROW');
+  }
+
+  const groupId = crypto.randomUUID();
+  const baseKey = idempotencyKey || `settle:${contractCode}`;
+
+  const clientDebit = await mutateMuseBalance(client, {
+    telegramId: clientId,
+    amount: -totalAmount,
+    balanceType: 'reserved',
+    txType: 'booking_settlement',
+    referenceId: contractCode,
+    description: `Penyelesaian sesi ${contractCode}`,
+    idempotencyKey: `${baseKey}:client_debit`,
+    txGroupId: groupId
+  });
+
+  let talentCredit = null;
+  if (talentPayoutAmount > 0) {
+    talentCredit = await mutateMuseBalance(client, {
+      telegramId: talentTelegramId,
+      amount: talentPayoutAmount,
+      balanceType: 'available',
+      txType: 'booking_settlement',
+      referenceId: contractCode,
+      description: `Pendapatan sesi ${contractCode}`,
+      idempotencyKey: `${baseKey}:talent_credit`,
+      txGroupId: groupId
+    });
+  }
+
+  return {
+    clientBalance: clientDebit.balance,
+    clientReservedBalance: clientDebit.reservedBalance,
+    talentBalance: talentCredit ? talentCredit.balance : null,
+    txGroupId: groupId
+  };
+}
+
+/**
+ * Klaim bonus harian MUSE berbasis tanggal kalender klub (tanpa penalti streak)
  */
 async function claimDailyMuse(telegramId) {
   return withTransaction(async (client) => {
     const userRes = await client.query(
-      'SELECT last_daily_claim, is_banned FROM users WHERE telegram_id = $1 FOR UPDATE',
+      'SELECT last_daily_claim, last_daily_claim_date, is_banned FROM users WHERE telegram_id = $1 FOR UPDATE',
       [telegramId]
     );
 
@@ -67,35 +262,32 @@ async function claimDailyMuse(telegramId) {
     const user = userRes.rows[0];
     if (user.is_banned) throw new Error('USER_BANNED');
 
-    if (user.last_daily_claim) {
-      const lastClaim = new Date(user.last_daily_claim).getTime();
-      const cooldownMs = 24 * 60 * 60 * 1000;
-      const elapsed = Date.now() - lastClaim;
-
-      if (elapsed < cooldownMs) {
-        const remainingMinutes = Math.ceil((cooldownMs - elapsed) / 60000);
-        const err = new Error('DAILY_COOLDOWN');
-        err.remainingMinutes = remainingMinutes;
-        throw err;
-      }
+    const todayStr = getBusinessDateString(new Date());
+    if (user.last_daily_claim_date === todayStr) {
+      const err = new Error('DAILY_ALREADY_CLAIMED');
+      err.businessDate = todayStr;
+      throw err;
     }
 
     await client.query(
-      'UPDATE users SET last_daily_claim = NOW() WHERE telegram_id = $1',
-      [telegramId]
+      'UPDATE users SET last_daily_claim = NOW(), last_daily_claim_date = $1 WHERE telegram_id = $2',
+      [todayStr, telegramId]
     );
 
     return mutateMuseBalance(client, {
       telegramId,
       amount: env.DAILY_CLAIM_MUSE,
+      balanceType: 'available',
       txType: 'daily_claim',
-      description: `Daily check-in reward (+${env.DAILY_CLAIM_MUSE} ${env.CURRENCY_SYMBOL})`
+      referenceId: todayStr,
+      description: `Daily check-in reward (+${env.DAILY_CLAIM_MUSE} ${env.CURRENCY_SYMBOL})`,
+      idempotencyKey: `daily:${telegramId}:${todayStr}`
     });
   });
 }
 
 /**
- * Penukaran kode promo (1x per user, validasi kuota & masa berlaku)
+ * Penukaran kode promo (1x per user, validasi kuota & masa berlaku secara atomic)
  */
 async function redeemPromoCode(telegramId, rawCode) {
   const code = String(rawCode || '').trim().toUpperCase();
@@ -139,15 +331,21 @@ async function redeemPromoCode(telegramId, rawCode) {
     return mutateMuseBalance(client, {
       telegramId,
       amount: promo.reward_muse,
+      balanceType: 'available',
       txType: 'promo_redeem',
       referenceId: code,
-      description: `Redeem kode promo ${code} (+${promo.reward_muse} ${env.CURRENCY_SYMBOL})`
+      description: `Redeem kode promo ${code} (+${promo.reward_muse} ${env.CURRENCY_SYMBOL})`,
+      idempotencyKey: `promo:${code}:${telegramId}`
     });
   });
 }
 
 module.exports = {
+  getBusinessDateString,
   mutateMuseBalance,
+  holdEscrowMuse,
+  releaseEscrowMuse,
+  settleEscrowMuse,
   claimDailyMuse,
   redeemPromoCode
 };
