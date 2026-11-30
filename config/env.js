@@ -23,7 +23,9 @@ module.exports = {
   AGENCY_NAME: process.env.AGENCY_NAME || 'OFFSCRIPT.',
   CURRENCY_NAME: process.env.CURRENCY_NAME || 'MUSE',
   CURRENCY_SYMBOL: process.env.CURRENCY_SYMBOL || '◈',
-  WELCOME_BONUS_MUSE: 150,
-  DAILY_CLAIM_MUSE: 10,
-  REQUEST_TIMEOUT_MINUTES: 15
+  CLUB_TIMEZONE: process.env.CLUB_TIMEZONE || 'Asia/Jakarta',
+  ACTIVE_RULES_VERSION: process.env.ACTIVE_RULES_VERSION || 'v1.0',
+  WELCOME_BONUS_MUSE: parseInt(process.env.WELCOME_BONUS_MUSE || '150', 10),
+  DAILY_CLAIM_MUSE: parseInt(process.env.DAILY_CLAIM_MUSE || '10', 10),
+  REQUEST_TIMEOUT_MINUTES: parseInt(process.env.REQUEST_TIMEOUT_MINUTES || '15', 10)
 };
