@@ -84,6 +84,7 @@ window.AgencyApp = (() => {
     document.querySelectorAll('.dock-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
+    tg?.HapticFeedback?.selectionChanged?.();
 
     if (tabName === 'discover') window.DiscoverModule?.loadTalents();
     if (tabName === 'lounge') loadMoments();
@@ -94,7 +95,7 @@ window.AgencyApp = (() => {
   async function loadMoments() {
     const container = document.getElementById('momentsList');
     if (!container) return;
-    container.innerHTML = '<div class="empty-state">Memuat Moments...</div>';
+    container.innerHTML = '<div class="skeleton-row"></div><div class="skeleton-row"></div>';
 
     try {
       const data = await window.AgencyAPI.get('/api/public/moments');
@@ -103,8 +104,8 @@ window.AgencyApp = (() => {
         return;
       }
 
-      container.innerHTML = data.moments.map((m) => `
-        <article class="moment-card">
+      container.innerHTML = data.moments.map((m, idx) => `
+        <article class="moment-card" style="animation: cardReveal 0.4s cubic-bezier(0.22, 1, 0.36, 1) ${idx * 60}ms both;">
           <div class="ledger-row" style="margin-bottom:8px;">
             <div>
               <strong>${escapeHtml(m.stage_name)}</strong>
@@ -113,7 +114,12 @@ window.AgencyApp = (() => {
             <span class="section-meta">${new Date(m.created_at).toLocaleDateString('id-ID')}</span>
           </div>
           <p style="font-size:13px; color:var(--text-primary);">${escapeHtml(m.content)}</p>
-          ${m.track_title ? `<div class="vibe-chip" style="margin-top:8px; display:inline-block;">♪ ${escapeHtml(m.track_title)}</div>` : ''}
+          ${m.track_title ? `
+            <div class="track-pill">
+              <span class="eq-bars"><span></span><span></span><span></span></span>
+              <span>${escapeHtml(m.track_title)}</span>
+            </div>
+          ` : ''}
         </article>
       `).join('');
     } catch (err) {
@@ -162,6 +168,17 @@ window.AgencyApp = (() => {
     });
   }
 
+  function bindGlassEffects() {
+    const heroCard = document.querySelector('.hero-glass-card');
+    if (heroCard) {
+      heroCard.addEventListener('pointermove', (e) => {
+        const rect = heroCard.getBoundingClientRect();
+        heroCard.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+        heroCard.style.setProperty('--my', `${e.clientY - rect.top}px`);
+      });
+    }
+  }
+
   async function init() {
     if (tg) {
       tg.ready();
@@ -169,6 +186,8 @@ window.AgencyApp = (() => {
       tg.setHeaderColor?.('#0A0A0F');
       tg.setBackgroundColor?.('#0A0A0F');
     }
+
+    bindGlassEffects();
 
     document.querySelectorAll('.dock-item').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -181,6 +200,11 @@ window.AgencyApp = (() => {
         closeSheet();
       }
     });
+
+    const grid = document.getElementById('talentGrid');
+    if (grid) {
+      grid.innerHTML = '<div class="skeleton-card"></div><div class="skeleton-card"></div>';
+    }
 
     try {
       const sessionData = await window.AgencyAPI.get('/api/public/me');
@@ -203,7 +227,9 @@ window.AgencyApp = (() => {
       }
     } catch (err) {
       showToast(err.message);
-      document.getElementById('talentGrid').innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escapeHtml(err.message)}</div>`;
+      if (grid) {
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${escapeHtml(err.message)}</div>`;
+      }
     }
   }
 
