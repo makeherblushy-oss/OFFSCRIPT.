@@ -1,10 +1,38 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
-const env = require('../config/env');
+const multer = require('multer');
 const { query, withTransaction } = require('../database/db');
 const { releaseEscrowMuse } = require('../database/ledger');
 const { notifyClientBookingAccepted, notifyClientBookingDeclined } = require('../bot/notifier');
 
 const router = express.Router();
+
+const uploadDir = path.join(__dirname, '..', 'public', 'uploads');
+fs.mkdirSync(uploadDir, { recursive: true });
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadDir),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase() || '.jpg';
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
+    cb(null, `talent_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${safeExt}`);
+  }
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    if (allowed.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Format foto harus JPG, PNG, atau WEBP (maks. 5MB).'));
+    }
+  }
+});
 
 function sendError(req, res, statusCode, code, message) {
   return res.status(statusCode).json({
@@ -50,21 +78,49 @@ async function requireTalentOrOwner(req, res, next) {
 router.use(requireTalentOrOwner);
 
 /**
- * GET /api/talent/me — Profil talent, paket aktif, ringkasan KPI studio & gift cabinet
+ * POST /api/talent/upload — Upload foto avatar talent ke /public/uploads
+ */
+router.post('/upload', (req, res) => {
+  upload.single('file')(req, res, (err) => {
+    if (err) {
+      return sendError(req, res, 400, 'UPLOAD_FAILED', err.message || 'Gagal mengunggah foto.');
+    }
+    if (!req.file) {
+      return sendError(req, res, 400, 'NO_FILE', 'Pilih file foto terlebih dahulu.');
+    }
+    return res.json({
+      ok: true,
+      url: `/uploads/${req.file.filename}`
+    });
+  });
+});
+
+/**
+ * GET /api/talent/me — Profil talent, paket aktif, inbox reservasi, KPI & gift cabinet
  */
 router.get('/me', async (req, res) => {
   try {
     if (!req.talent) {
-      return res.json({ ok: true, talent: null, packages: [], stats: null, gifts: [] });
+      return res.json({ ok: true, talent: null, packages: [], incomingRequests: [], stats: null, gifts: [] });
     }
 
-    const [pkgRes, statsRes, giftsRes] = await Promise.all([
+    const [pkgRes, incomingRes, statsRes, giftsRes] = await Promise.all([
       query(
         `SELECT id, talent_id, name, name AS title, description, deliverables, exclusions,
                 duration_minutes, price_muse, price_stars, is_adult_only, is_approved, is_active, created_at
          FROM service_packages
          WHERE talent_id = $1 AND is_active = TRUE
          ORDER BY price_muse ASC, id ASC`,
+        [req.talent.id]
+      ),
+      query(
+        `SELECT c.id, c.contract_code, c.status, c.price, c.duration_minutes,
+                c.client_notes, c.package_snapshot, c.request_expires_at, c.created_at,
+                u.first_name AS client_name, u.username AS client_username
+         FROM contracts c
+         JOIN users u ON u.telegram_id = c.client_id
+         WHERE c.talent_id = $1 AND c.status IN ('requested', 'reschedule_proposed')
+         ORDER BY c.created_at DESC`,
         [req.talent.id]
       ),
       query(
@@ -99,6 +155,7 @@ router.get('/me', async (req, res) => {
         avatar_url: req.talent.photos?.[0] || null
       },
       packages: pkgRes.rows,
+      incomingRequests: incomingRes.rows,
       stats: statsRes.rows[0],
       gifts: giftsRes.rows
     });
@@ -119,10 +176,10 @@ router.patch('/status', async (req, res) => {
 
     const allowed = ['available', 'scheduled', 'busy', 'rest', 'away', 'offline'];
     const rawStatus = String(req.body.status || req.body.availability || '').toLowerCase().trim();
-    const mappedStatus = rawStatus === 'offline' ? 'away' : rawStatus;
+    const mappedStatus = rawStatus === 'offline' ? 'rest' : rawStatus;
 
     if (mappedStatus && !allowed.includes(mappedStatus)) {
-      return sendError(req, res, 400, 'INVALID_STATUS', 'Status tidak valid (available / busy / rest / away).');
+      return sendError(req, res, 400, 'INVALID_STATUS', 'Status tidak valid (available / scheduled / rest).');
     }
 
     const nextAvailability = mappedStatus || req.talent.availability;
@@ -153,12 +210,23 @@ router.patch('/status', async (req, res) => {
 });
 
 /**
- * PATCH /api/talent/profile — Edit profil karakter, typing style, boundaries, dan foto
+ * PATCH /api/talent/profile — Edit status, profil karakter, typing style, boundaries & foto
  */
 router.patch('/profile', async (req, res) => {
   try {
     if (!req.talent) {
       return sendError(req, res, 404, 'TALENT_NOT_FOUND', 'Profil talent tidak ditemukan.');
+    }
+
+    const allowedAvail = ['available', 'scheduled', 'busy', 'rest', 'away'];
+    let availability = req.talent.availability;
+    if (req.body.availability !== undefined || req.body.status !== undefined) {
+      const raw = String(req.body.availability || req.body.status).toLowerCase().trim();
+      const norm = raw === 'offline' ? 'rest' : raw;
+      if (!allowedAvail.includes(norm)) {
+        return sendError(req, res, 400, 'INVALID_STATUS', 'Status ketersediaan tidak valid.');
+      }
+      availability = norm;
     }
 
     const stageName = req.body.stageName !== undefined
@@ -197,9 +265,15 @@ router.patch('/profile', async (req, res) => {
       ? { ...(req.talent.boundaries || {}), ...req.body.boundaries }
       : req.talent.boundaries;
 
-    const chatPreview = Array.isArray(req.body.chatPreview)
-      ? req.body.chatPreview.slice(0, 6)
-      : req.talent.chat_preview;
+    let chatPreview = req.talent.chat_preview;
+    if (req.body.chatPreview !== undefined) {
+      if (Array.isArray(req.body.chatPreview)) {
+        chatPreview = req.body.chatPreview.slice(0, 6);
+      } else {
+        const textPreview = String(req.body.chatPreview).trim().slice(0, 300);
+        chatPreview = textPreview ? [textPreview] : [];
+      }
+    }
 
     const updated = await query(
       `UPDATE talents
@@ -213,8 +287,9 @@ router.patch('/profile', async (req, res) => {
            boundaries = $8::jsonb,
            chat_preview = $9::jsonb,
            photos = $10,
+           availability = $11,
            updated_at = NOW()
-       WHERE id = $11
+       WHERE id = $12
        RETURNING *`,
       [
         stageName || req.talent.stage_name,
@@ -227,6 +302,7 @@ router.patch('/profile', async (req, res) => {
         JSON.stringify(boundaries || {}),
         JSON.stringify(chatPreview || []),
         photos,
+        availability,
         req.talent.id
       ]
     );
@@ -371,7 +447,7 @@ router.post('/bookings/:contractId/respond', async (req, res) => {
     }
 
     const contractId = Number(req.params.contractId);
-    const decision = String(req.body.decision || '').toLowerCase().trim(); // accept | decline
+    const decision = String(req.body.decision || req.body.action || '').toLowerCase().trim();
     const reason = String(req.body.reason || '').trim().slice(0, 200);
 
     if (!['accept', 'decline'].includes(decision)) {
@@ -418,7 +494,6 @@ router.post('/bookings/:contractId/respond', async (req, res) => {
         return { decision: 'accept', contract: upd.rows[0], meta: c };
       }
 
-      // Decline: kembalikan escrow ke client secara atomik
       const shouldRefund = c.currency === 'MUSE' && c.price > 0 && c.payment_status === 'held';
       const upd = await client.query(
         `UPDATE contracts
@@ -465,7 +540,13 @@ router.post('/bookings/:contractId/respond', async (req, res) => {
       );
     }
 
-    return res.json({ ok: true, contract: outcome.contract });
+    return res.json({
+      ok: true,
+      message: outcome.decision === 'accept'
+        ? 'Reservasi diterima. Sesi siap dimulai!'
+        : 'Reservasi ditolak & saldo escrow dikembalikan ke member.',
+      contract: outcome.contract
+    });
   } catch (err) {
     console.error(`[TALENT BOOKING RESPOND] [${req.requestId}]`, err.message);
     return sendError(req, res, 400, err.message || 'RESPOND_FAILED', `Gagal memproses keputusan: ${err.message}`);
