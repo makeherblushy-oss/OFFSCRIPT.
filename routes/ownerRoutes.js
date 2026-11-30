@@ -43,7 +43,7 @@ const upload = multer({
 });
 
 /**
- * POST /api/owner/upload — Bisa dipakai Staff maupun Talent terdaftar untuk unggah avatar/gift
+ * POST /api/owner/upload — Upload avatar talent atau aset gift (.webm / gambar)
  */
 router.post('/upload', upload.single('file'), async (req, res) => {
   try {
@@ -119,6 +119,47 @@ router.get('/overview', requirePermission('view_audit_logs'), async (req, res) =
 });
 
 /**
+ * GET /api/owner/talents — Daftar seluruh Cast beserta paket untuk manajemen Owner
+ */
+router.get('/talents', requirePermission('manage_cast'), async (req, res) => {
+  try {
+    const [talentsRes, pkgRes] = await Promise.all([
+      query(
+        `SELECT t.*, u.username AS telegram_username
+         FROM talents t
+         LEFT JOIN users u ON u.telegram_id = t.telegram_id
+         WHERE t.availability != 'archived'
+         ORDER BY t.is_featured DESC, t.id DESC`
+      ),
+      query(
+        `SELECT id, talent_id, name, name AS title, description, duration_minutes, price_muse, is_adult_only
+         FROM service_packages
+         WHERE is_active = TRUE
+         ORDER BY price_muse ASC, id ASC`
+      )
+    ]);
+
+    const pkgByTalent = {};
+    for (const p of pkgRes.rows) {
+      if (!pkgByTalent[p.talent_id]) pkgByTalent[p.talent_id] = [];
+      pkgByTalent[p.talent_id].push(p);
+    }
+
+    const talents = talentsRes.rows.map((t) => ({
+      ...t,
+      status: t.availability,
+      avatar_url: t.photos?.[0] || null,
+      packages: pkgByTalent[t.id] || []
+    }));
+
+    return res.json({ ok: true, talents });
+  } catch (err) {
+    console.error(`[OWNER GET TALENTS ERROR] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'TALENTS_LOAD_FAILED', 'Gagal memuat daftar Cast.');
+  }
+});
+
+/**
  * POST /api/owner/talents — Tambah talent baru (otomatis upsert user + update role ke talent)
  */
 router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
@@ -131,18 +172,22 @@ router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
     const collection = String(req.body.collection || 'NEW WAVE').trim().toUpperCase();
     const tagline = String(req.body.tagline || '').trim().slice(0, 180);
     const bio = String(req.body.bio || '').trim().slice(0, 2000);
+    const typingStyle = String(req.body.typingStyle || 'Casual & Banter').trim().slice(0, 64);
+    const activeHours = String(req.body.activeHours || '19.00 - 23.00 WIB').trim().slice(0, 64);
     const avatarUrl = req.body.avatarUrl ? String(req.body.avatarUrl).trim() : null;
     const photos = avatarUrl ? [avatarUrl] : [];
     const vibeTags = Array.isArray(req.body.vibeTags)
       ? req.body.vibeTags.map((v) => String(v).trim()).filter(Boolean)
-      : [];
+      : String(req.body.vibeTags || '')
+          .split(',')
+          .map((v) => v.trim())
+          .filter(Boolean);
 
     if (!stageName || !telegramId || !/^\d+$/.test(telegramId)) {
       return sendError(req, res, 400, 'INVALID_TALENT_INPUT', 'Stage Name dan Telegram ID angka wajib diisi.');
     }
 
     const talent = await withTransaction(async (client) => {
-      // Pastikan akun user tersedia sebelum mengaitkan foreign key talents
       await client.query(
         `INSERT INTO users (telegram_id, username, first_name, role, title, is_adult_verified)
          VALUES ($1, $2, $3, 'talent', 'The Cast', TRUE)
@@ -157,11 +202,11 @@ router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
       const inserted = await client.query(
         `INSERT INTO talents (
            telegram_id, stage_name, collection, tagline, bio,
-           vibe_tags, photos, availability, is_approved
+           vibe_tags, typing_style, active_hours, photos, availability, is_approved
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'available', TRUE)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'available', TRUE)
          RETURNING *`,
-        [telegramId, stageName, collection, tagline, bio, vibeTags, photos]
+        [telegramId, stageName, collection, tagline, bio, vibeTags, typingStyle, activeHours, photos]
       );
 
       await writeAuditLog(client, {
@@ -177,6 +222,7 @@ router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
 
     return res.json({
       ok: true,
+      message: `Cast ${talent.stage_name} berhasil ditambahkan.`,
       talent: { ...talent, status: talent.availability, avatar_url: talent.photos?.[0] || null }
     });
   } catch (err) {
@@ -186,7 +232,7 @@ router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
 });
 
 /**
- * PATCH /api/owner/talents/:id — Update status, kurasi approval, atau detail talent
+ * PATCH /api/owner/talents/:id — Update status (termasuk Rest Mode), kurasi approval, atau detail talent
  */
 router.patch('/talents/:id', requirePermission('manage_cast'), async (req, res) => {
   try {
@@ -198,11 +244,16 @@ router.patch('/talents/:id', requirePermission('manage_cast'), async (req, res) 
     }
 
     const allowedStatuses = ['available', 'scheduled', 'busy', 'rest', 'away', 'offline', 'suspended', 'archived'];
-    const rawStatus = req.body.status ? String(req.body.status).toLowerCase() : null;
-    const mappedStatus = rawStatus === 'offline' ? 'away' : rawStatus;
+    const rawStatus = (req.body.status || req.body.availability)
+      ? String(req.body.status || req.body.availability).toLowerCase().trim()
+      : null;
+    const mappedStatus = rawStatus === 'offline' ? 'rest' : rawStatus;
     const nextAvailability = mappedStatus && allowedStatuses.includes(mappedStatus)
       ? mappedStatus
       : existing.availability;
+    const nextVacationMode = nextAvailability === 'rest'
+      ? true
+      : (nextAvailability === 'available' ? false : existing.vacation_mode);
 
     const stageName = req.body.stageName !== undefined ? String(req.body.stageName).trim() : existing.stage_name;
     const collection = req.body.collection !== undefined ? String(req.body.collection).trim().toUpperCase() : existing.collection;
@@ -220,17 +271,18 @@ router.patch('/talents/:id', requirePermission('manage_cast'), async (req, res) 
     const updated = await query(
       `UPDATE talents
        SET availability = $1,
-           stage_name = $2,
-           collection = $3,
-           tagline = $4,
-           bio = $5,
-           is_approved = $6,
-           is_featured = $7,
-           photos = $8,
+           vacation_mode = $2,
+           stage_name = $3,
+           collection = $4,
+           tagline = $5,
+           bio = $6,
+           is_approved = $7,
+           is_featured = $8,
+           photos = $9,
            updated_at = NOW()
-       WHERE id = $9
+       WHERE id = $10
        RETURNING *`,
-      [nextAvailability, stageName, collection, tagline, bio, isApproved, isFeatured, photos, id]
+      [nextAvailability, nextVacationMode, stageName, collection, tagline, bio, isApproved, isFeatured, photos, id]
     );
 
     await writeAuditLog(query, {
@@ -244,6 +296,7 @@ router.patch('/talents/:id', requirePermission('manage_cast'), async (req, res) 
 
     return res.json({
       ok: true,
+      message: `Status ${updated.rows[0].stage_name} diperbarui ke ${nextAvailability.toUpperCase()}.`,
       talent: {
         ...updated.rows[0],
         status: updated.rows[0].availability,
@@ -277,7 +330,7 @@ router.delete('/talents/:id', requirePermission('manage_cast'), async (req, res)
       reason: req.body?.reason || 'Diarsipkan oleh staff'
     });
 
-    return res.json({ ok: true });
+    return res.json({ ok: true, message: 'Cast berhasil diarsipkan.' });
   } catch (err) {
     console.error(`[OWNER DEL TALENT ERROR] [${req.requestId}]`, err.message);
     return sendError(req, res, 500, 'TALENT_ARCHIVE_FAILED', 'Gagal mengarsipkan talent.');
@@ -321,6 +374,20 @@ router.post('/packages', requirePermission('manage_cast'), async (req, res) => {
   } catch (err) {
     console.error(`[OWNER ADD PKG ERROR] [${req.requestId}]`, err.message);
     return sendError(req, res, 500, 'PACKAGE_CREATE_FAILED', 'Gagal menambah paket sesi.');
+  }
+});
+
+/**
+ * DELETE /api/owner/packages/:id — Nonaktifkan paket sesi
+ */
+router.delete('/packages/:id', requirePermission('manage_cast'), async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    await query('UPDATE service_packages SET is_active = FALSE, updated_at = NOW() WHERE id = $1', [id]);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error(`[OWNER DEL PKG ERROR] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'PACKAGE_ARCHIVE_FAILED', 'Gagal menghapus paket.');
   }
 });
 
@@ -452,7 +519,46 @@ router.post('/economy/adjust', requirePermission('manage_economy'), async (req, 
 });
 
 /**
- * POST /api/owner/disputes/:id/resolve — Penyelesaian sengketa sesi (full_refund | full_payout | partial_refund)
+ * GET /api/owner/disputes — Antrean sengketa sesi
+ */
+router.get('/disputes', requirePermission('handle_disputes'), async (req, res) => {
+  try {
+    const resDisputes = await query(
+      `SELECT d.*, c.contract_code, c.price, c.currency, u.first_name AS opener_name
+       FROM disputes d
+       JOIN contracts c ON c.id = d.contract_id
+       LEFT JOIN users u ON u.telegram_id = d.opened_by
+       ORDER BY d.created_at DESC
+       LIMIT 50`
+    );
+    return res.json({ ok: true, disputes: resDisputes.rows });
+  } catch (err) {
+    console.error(`[OWNER GET DISPUTES] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'DISPUTES_LOAD_FAILED', 'Gagal memuat daftar sengketa.');
+  }
+});
+
+/**
+ * GET /api/owner/reports — Antrean laporan etika & pelanggaran
+ */
+router.get('/reports', requirePermission('handle_disputes'), async (req, res) => {
+  try {
+    const resReports = await query(
+      `SELECT r.*, u.first_name AS reporter_name
+       FROM reports r
+       LEFT JOIN users u ON u.telegram_id = r.reporter_id
+       ORDER BY r.created_at DESC
+       LIMIT 50`
+    );
+    return res.json({ ok: true, reports: resReports.rows });
+  } catch (err) {
+    console.error(`[OWNER GET REPORTS] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'REPORTS_LOAD_FAILED', 'Gagal memuat laporan.');
+  }
+});
+
+/**
+ * POST /api/owner/disputes/:id/resolve — Penyelesaian sengketa sesi
  */
 router.post('/disputes/:id/resolve', requirePermission('handle_disputes'), async (req, res) => {
   try {
