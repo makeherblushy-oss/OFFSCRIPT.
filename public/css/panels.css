@@ -1,0 +1,298 @@
+/* Cards for Membership, Moments, Bookings, Wallet & Ledger */
+.moments-list,
+.bookings-list,
+.ledger-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.membership-card,
+.moment-card,
+.session-ticket,
+.ledger-item,
+.wallet-hero-card {
+  padding: 16px;
+  border-radius: var(--os-radius-lg);
+  background: var(--os-surface);
+  border: 1px solid var(--os-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.membership-card {
+  background: linear-gradient(145deg, #232328, #161619);
+  border-color: rgba(255, 255, 255, 0.16);
+  margin-bottom: 14px;
+}
+
+.membership-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.membership-card-body {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.membership-name {
+  font-family: var(--os-font-display);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.membership-title-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(214, 46, 56, 0.16);
+  border: 1px solid rgba(214, 46, 56, 0.38);
+  color: #FCA5A5;
+}
+
+.wallet-hero-card {
+  background: linear-gradient(145deg, rgba(230, 183, 107, 0.12), rgba(30, 30, 33, 0.96));
+  border-color: rgba(230, 183, 107, 0.28);
+  margin-bottom: 16px;
+}
+
+.wallet-big-balance {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.wallet-big-balance span {
+  font-family: var(--os-font-display);
+  font-variant-numeric: tabular-nums;
+  font-size: 36px;
+  font-weight: 700;
+}
+
+.wallet-big-balance small {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--accent-gold);
+}
+
+.wallet-reserved-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  margin-bottom: 14px;
+  border-radius: var(--os-radius-sm);
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: var(--os-muted);
+}
+
+.wallet-reserved-row strong {
+  color: var(--os-warning);
+}
+
+.promo-redeem-box {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.promo-redeem-box input,
+.glass-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 13px;
+  border-radius: var(--os-radius-sm);
+  border: 1px solid var(--os-border);
+  background: rgba(0, 0, 0, 0.34);
+  color: var(--os-text);
+  font-family: var(--os-font-body);
+  font-size: 16px;
+  outline: none;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.promo-redeem-box input:focus,
+.glass-input:focus {
+  border-color: var(--accent-gold);
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.you-utility-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.btn-owner-banner {
+  width: 100%;
+  min-height: 48px;
+  padding: 13px 16px;
+  margin-bottom: 12px;
+  border-radius: var(--os-radius-md);
+  border: 1px solid rgba(230, 183, 107, 0.45);
+  background: linear-gradient(135deg, rgba(230, 183, 107, 0.18), rgba(214, 46, 56, 0.14));
+  color: var(--accent-gold);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.talent-studio-banner {
+  border-color: rgba(132, 188, 153, 0.45);
+  background: linear-gradient(135deg, rgba(132, 188, 153, 0.16), rgba(255, 255, 255, 0.04));
+  color: #B9E5C9;
+}
+
+/* Digital Session Ticket */
+.session-ticket {
+  border-style: dashed;
+  border-color: rgba(230, 183, 107, 0.38);
+}
+
+.ticket-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.15);
+}
+
+.ticket-code {
+  font-family: var(--os-font-mono);
+  font-size: 12px;
+  color: var(--accent-gold);
+  letter-spacing: 0.08em;
+}
+
+.status-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ticket-countdown {
+  font-family: var(--os-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--os-success);
+  margin: 8px 0;
+}
+
+/* Bottom Sheet Helpers */
+.consent-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--os-radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--os-border);
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.consent-box input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--os-accent);
+}
+
+/* Package & Gift Cards */
+.package-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--os-radius-md);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--os-border);
+  margin-bottom: 8px;
+}
+
+.gift-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.gift-card {
+  padding: 10px;
+  border-radius: var(--os-radius-md);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--os-border);
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.gift-card.selected {
+  border-color: var(--accent-gold);
+  background: rgba(230, 183, 107, 0.14);
+  transform: scale(1.02);
+}
+
+.gift-card video,
+.gift-card img {
+  width: 84px;
+  height: 84px;
+  object-fit: contain;
+  margin: 0 auto 6px;
+  display: block;
+}
+
+/* Empty State, Ledger & Form Stack */
+.empty-state {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--os-muted);
+  border-radius: var(--os-radius-md);
+  border: 1px dashed var(--os-border);
+}
+
+.ledger-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.amount-plus {
+  font-family: var(--os-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--os-success);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.amount-minus {
+  font-family: var(--os-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: #F87171;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
