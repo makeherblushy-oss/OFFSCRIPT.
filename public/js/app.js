@@ -1,10 +1,18 @@
 window.AgencyApp = (() => {
   const tg = window.Telegram?.WebApp;
   const state = {
-    config: { agencyName: 'OFFSCRIPT.', currencyName: 'MUSE', currencySymbol: '◈' },
+    config: {
+      agencyName: 'OFFSCRIPT.',
+      currencyName: 'MUSE',
+      currencySymbol: '◈',
+      activeRulesVersion: 'v1.0'
+    },
     user: null,
     talentProfile: null,
-    activeTab: 'discover'
+    savedTalentIds: [],
+    followedTalentIds: [],
+    activeTab: 'discover',
+    loungeFeed: 'all'
   };
 
   function escapeHtml(str) {
@@ -22,31 +30,71 @@ window.AgencyApp = (() => {
     toast._timer = setTimeout(() => toast.classList.add('hidden'), 3200);
   }
 
+  function syncTelegramBackButton() {
+    if (!tg?.BackButton) return;
+    const sheetOpen = !document.getElementById('sheetBackdrop')?.classList.contains('hidden');
+    const giftOpen = !document.getElementById('giftOverlay')?.classList.contains('hidden');
+    if (sheetOpen || giftOpen) {
+      tg.BackButton.show();
+    } else {
+      tg.BackButton.hide();
+    }
+  }
+
   function openSheet(htmlContent, { dismissible = true } = {}) {
     const backdrop = document.getElementById('sheetBackdrop');
     const content = document.getElementById('sheetContent');
     content.innerHTML = htmlContent;
     backdrop.classList.remove('hidden');
     backdrop.dataset.dismissible = dismissible ? '1' : '0';
-    tg?.HapticFeedback?.impactOccurred('light');
+    window.OffscriptMotion?.haptic('light');
+    syncTelegramBackButton();
   }
 
   function closeSheet() {
     const backdrop = document.getElementById('sheetBackdrop');
+    if (!backdrop) return;
     backdrop.classList.add('hidden');
     document.getElementById('sheetContent').innerHTML = '';
+    syncTelegramBackButton();
   }
 
-  function playGiftOverlay(webmUrl, captionText) {
+  function playGiftOverlay(webmUrl, captionText, posterUrl = '') {
     const overlay = document.getElementById('giftOverlay');
     const player = document.getElementById('giftWebmPlayer');
+    const fallbackImg = document.getElementById('giftFallbackImg');
     const caption = document.getElementById('giftOverlayCaption');
+    const muteBtn = document.getElementById('muteGiftBtn');
     if (!overlay || !player) return;
 
-    player.src = webmUrl;
     caption.textContent = captionText || '';
+    if (fallbackImg) {
+      fallbackImg.classList.add('hidden');
+      fallbackImg.src = posterUrl || '';
+    }
+
+    player.classList.remove('hidden');
+    player.muted = true;
+    if (muteBtn) muteBtn.textContent = '🔇 Unmute';
+
+    player.onerror = () => {
+      if (posterUrl && fallbackImg) {
+        player.classList.add('hidden');
+        fallbackImg.classList.remove('hidden');
+      }
+    };
+
+    if (webmUrl) {
+      player.src = webmUrl;
+      player.play().catch(() => {});
+    } else if (posterUrl && fallbackImg) {
+      player.classList.add('hidden');
+      fallbackImg.classList.remove('hidden');
+    }
+
     overlay.classList.remove('hidden');
-    tg?.HapticFeedback?.notificationOccurred('success');
+    window.OffscriptMotion?.haptic('success');
+    syncTelegramBackButton();
   }
 
   function closeGiftOverlay() {
@@ -58,17 +106,49 @@ window.AgencyApp = (() => {
       player.pause();
       player.removeAttribute('src');
     }
+    syncTelegramBackButton();
   }
 
-  function updateBalanceUI(newBalance) {
-    if (state.user && typeof newBalance === 'number') {
-      state.user.museBalance = newBalance;
+  function updateBalanceUI(newBalance, newReserved = null) {
+    if (state.user) {
+      if (typeof newBalance === 'number') state.user.museBalance = newBalance;
+      if (typeof newReserved === 'number') state.user.reservedBalance = newReserved;
     }
     const bal = state.user?.museBalance ?? 0;
+    const reserved = state.user?.reservedBalance ?? 0;
+
     const headerBal = document.getElementById('headerBalance');
     const bigBal = document.getElementById('walletBigBalance');
-    if (headerBal) headerBal.textContent = bal.toLocaleString('id-ID');
-    if (bigBal) bigBal.textContent = bal.toLocaleString('id-ID');
+    const resBal = document.getElementById('walletReservedBalance');
+
+    if (headerBal) {
+      headerBal.textContent = bal.toLocaleString('id-ID');
+      window.OffscriptMotion?.pulseBalance(headerBal);
+    }
+    if (bigBal) {
+      bigBal.textContent = bal.toLocaleString('id-ID');
+      window.OffscriptMotion?.pulseBalance(bigBal);
+    }
+    if (resBal) {
+      resBal.textContent = reserved.toLocaleString('id-ID');
+    }
+  }
+
+  function renderMembershipUI() {
+    if (!state.user) return;
+    const serialEl = document.getElementById('memberSerialLabel');
+    const nameEl = document.getElementById('memberDisplayName');
+    const titleEl = document.getElementById('memberTitleBadge');
+
+    if (serialEl && state.user.memberNumber) {
+      serialEl.textContent = `NO. ${String(state.user.memberNumber).padStart(6, '0')}`;
+    }
+    if (nameEl) {
+      nameEl.textContent = state.user.firstName || state.user.username || 'Member';
+    }
+    if (titleEl) {
+      titleEl.textContent = state.user.title || 'The Guest';
+    }
   }
 
   function switchTab(tabName) {
@@ -79,7 +159,7 @@ window.AgencyApp = (() => {
     document.querySelectorAll('.dock-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
-    tg?.HapticFeedback?.selectionChanged?.();
+    window.OffscriptMotion?.haptic('selection');
 
     if (tabName === 'discover') window.DiscoverModule?.loadTalents();
     if (tabName === 'lounge') loadMoments();
@@ -93,38 +173,149 @@ window.AgencyApp = (() => {
     container.innerHTML = '<div class="skeleton-row"></div><div class="skeleton-row"></div>';
 
     try {
-      const data = await window.AgencyAPI.get('/api/public/moments');
+      const qs = state.loungeFeed === 'following' ? '?feed=following' : '';
+      const data = await window.AgencyAPI.get(`/api/public/moments${qs}`);
       if (!data.moments || data.moments.length === 0) {
-        container.innerHTML = '<div class="empty-state">Belum ada Moments terbaru dari para talent.</div>';
+        container.innerHTML = `<div class="empty-state">${
+          state.loungeFeed === 'following'
+            ? 'Belum ada Moments dari cast yang Anda ikuti.'
+            : 'Belum ada Moments terbaru dari para talent.'
+        }</div>`;
         return;
       }
 
       container.innerHTML = data.moments.map((m, idx) => `
-        <article class="moment-card" style="animation: cardReveal 0.4s cubic-bezier(0.22, 1, 0.36, 1) ${idx * 60}ms both;">
+        <article class="moment-card" style="animation: cardReveal 0.4s var(--os-ease) ${idx * 50}ms both;">
           <div class="ledger-row" style="margin-bottom:8px;">
-            <div>
+            <div data-open-talent="${m.talent_id}" style="cursor:pointer;">
               <strong>${escapeHtml(m.stage_name)}</strong>
               <span class="section-meta" style="margin-left:6px;">· ${escapeHtml(m.collection)}</span>
             </div>
             <span class="section-meta">${new Date(m.created_at).toLocaleDateString('id-ID')}</span>
           </div>
-          <p style="font-size:13px; color:var(--text-primary);">${escapeHtml(m.content)}</p>
+          ${m.media_url ? `
+            <img src="${escapeHtml(m.media_url)}" alt="Moment media" style="width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin-bottom:10px;" loading="lazy" />
+          ` : ''}
+          <p style="font-size:13.5px; color:var(--os-text); white-space:pre-line;">${escapeHtml(m.content)}</p>
           ${m.track_title ? `
             <div class="track-pill">
               <span class="eq-bars"><span></span><span></span><span></span></span>
-              <span>${escapeHtml(m.track_title)}</span>
+              <span>${escapeHtml(m.track_title)}${m.track_artist ? ` — ${escapeHtml(m.track_artist)}` : ''}</span>
             </div>
           ` : ''}
+          <div class="moment-actions">
+            <button class="moment-action-btn ${m.is_liked ? 'active' : ''}" data-react-moment="${m.id}" type="button">
+              ♥ <span class="mono-serial">${m.likes_count || 0}</span>
+            </button>
+            <button class="moment-action-btn ${m.is_bookmarked ? 'active' : ''}" data-save-moment="${m.id}" type="button">
+              ${m.is_bookmarked ? '★ Saved' : '☆ Save'}
+            </button>
+            <button class="moment-action-btn" data-report-moment="${m.id}" type="button" style="margin-left:auto;">
+              Report
+            </button>
+          </div>
         </article>
       `).join('');
+
+      container.querySelectorAll('[data-open-talent]').forEach((el) => {
+        el.addEventListener('click', () => {
+          window.DiscoverModule?.openTalentDetail?.(Number(el.dataset.openTalent));
+        });
+      });
+
+      container.querySelectorAll('[data-react-moment]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            const res = await window.AgencyAPI.post(`/api/public/moments/${btn.dataset.reactMoment}/react`, {
+              reactionType: 'heart'
+            });
+            btn.classList.toggle('active', res.liked);
+            const counter = btn.querySelector('span');
+            if (counter) counter.textContent = res.likesCount;
+            window.OffscriptMotion?.haptic('light');
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+
+      container.querySelectorAll('[data-save-moment]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            const res = await window.AgencyAPI.post('/api/public/bookmarks', {
+              targetType: 'moment',
+              targetId: Number(btn.dataset.saveMoment)
+            });
+            btn.classList.toggle('active', res.saved);
+            btn.textContent = res.saved ? '★ Saved' : '☆ Save';
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+
+      container.querySelectorAll('[data-report-moment]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openReportSheet('moment', btn.dataset.reportMoment);
+        });
+      });
     } catch (err) {
       container.innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
     }
   }
 
+  function openReportSheet(targetType, targetId) {
+    openSheet(`
+      <span class="eyebrow">SAFETY & MODERATION</span>
+      <h2 class="section-heading" style="margin-bottom:8px;">Laporkan Konten / Sesi</h2>
+      <p class="hero-caption">Laporan Anda ditangani secara rahasia oleh tim moderasi ${escapeHtml(state.config.agencyName)}.</p>
+      <div class="form-stack">
+        <select id="reportReasonSelect" class="glass-input">
+          <option value="boundary_violation">Pelanggaran Boundaries / OOC</option>
+          <option value="nsfw_harassment">Konten Eksplisit / Pelecehan</option>
+          <option value="no_show_dispute">Kendala Sesi / No-Show</option>
+          <option value="spam_impersonation">Spam / Penyamaran Identitas</option>
+        </select>
+        <textarea id="reportDetailsInput" class="glass-input" rows="3" placeholder="Jelaskan kronologi singkat (opsional)..." maxlength="800"></textarea>
+        <button class="btn-glass-primary btn-full" id="submitReportBtn" type="button">Kirim Laporan</button>
+      </div>
+    `);
+
+    document.getElementById('submitReportBtn')?.addEventListener('click', async () => {
+      const reason = document.getElementById('reportReasonSelect').value;
+      const details = document.getElementById('reportDetailsInput').value.trim();
+      try {
+        const res = await window.AgencyAPI.post('/api/public/reports', {
+          targetType,
+          targetId: String(targetId),
+          reason,
+          details
+        });
+        closeSheet();
+        showToast(res.message || 'Laporan berhasil dikirim.');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  function openRulesSheet() {
+    openSheet(`
+      <span class="eyebrow">HOUSE RULES (${escapeHtml(state.config.activeRulesVersion)})</span>
+      <h2 class="section-heading" style="margin-bottom:10px;">Etika & Perlindungan Club</h2>
+      <div class="form-stack" style="font-size:13px; color:var(--os-muted);">
+        <p>• <strong>Fictional & Consensual:</strong> Seluruh interaksi berlangsung dalam batas roleplay fiktif.</p>
+        <p>• <strong>Time-Bound Session:</strong> Reservasi adalah sesi berdurasi terbatas, bukan kepemilikan atas talent.</p>
+        <p>• <strong>Zero Tolerance:</strong> Dilarang NSFW eksplisit, pelecehan, doxing, atau pemaksaan kontak OOC.</p>
+        <p>• <strong>Escrow Protection:</strong> Saldo MUSE ditahan di escrow saat reservasi diajukan dan otomatis kembali jika ditolak/kedaluwarsa.</p>
+        <p>• <strong>Voluntary Gifts:</strong> Animated Gift bersifat apresiasi sukarela tanpa kewajiban tambahan.</p>
+      </div>
+    `);
+  }
+
   function renderConsentGate() {
     openSheet(`
-      <span class="eyebrow">HOUSE RULES & ELIGIBILITY</span>
+      <span class="eyebrow">HOUSE RULES (${escapeHtml(state.config.activeRulesVersion)})</span>
       <h2 class="section-heading" style="margin-bottom:8px;">Selamat datang di ${escapeHtml(state.config.agencyName)}</h2>
       <p class="hero-caption">
         Seluruh layanan agensi berlangsung dalam konteks roleplay fiktif. Booking adalah layanan terbatas waktu, bukan kepemilikan atas talent.
@@ -174,22 +365,66 @@ window.AgencyApp = (() => {
     }
   }
 
+  function bindConnectivityEvents() {
+    const banner = document.getElementById('offlineBanner');
+    if (!banner) return;
+    window.addEventListener('offline', () => banner.classList.remove('hidden'));
+    window.addEventListener('online', () => {
+      banner.classList.add('hidden');
+      showToast('Koneksi kembali terhubung.');
+    });
+  }
+
   async function init() {
     if (tg) {
       tg.ready();
       tg.expand();
-      tg.setHeaderColor?.('#0A0A0F');
-      tg.setBackgroundColor?.('#0A0A0F');
+      tg.setHeaderColor?.('#101012');
+      tg.setBackgroundColor?.('#101012');
+      tg.BackButton?.onClick?.(() => {
+        if (!document.getElementById('giftOverlay')?.classList.contains('hidden')) {
+          closeGiftOverlay();
+        } else if (document.getElementById('sheetBackdrop')?.dataset.dismissible === '1') {
+          closeSheet();
+        }
+      });
     }
 
     bindGlassEffects();
+    bindConnectivityEvents();
 
     document.querySelectorAll('.dock-item').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
+    document.querySelectorAll('#loungeFeedTabs .pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#loungeFeedTabs .pill').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        state.loungeFeed = btn.dataset.feed || 'all';
+        loadMoments();
+      });
+    });
+
     document.getElementById('headerWalletBtn')?.addEventListener('click', () => switchTab('you'));
+    document.getElementById('openRulesBtn')?.addEventListener('click', openRulesSheet);
     document.getElementById('closeGiftOverlayBtn')?.addEventListener('click', closeGiftOverlay);
+
+    document.getElementById('replayGiftBtn')?.addEventListener('click', () => {
+      const player = document.getElementById('giftWebmPlayer');
+      if (player && player.src) {
+        player.currentTime = 0;
+        player.play().catch(() => {});
+      }
+    });
+
+    document.getElementById('muteGiftBtn')?.addEventListener('click', (e) => {
+      const player = document.getElementById('giftWebmPlayer');
+      if (!player) return;
+      player.muted = !player.muted;
+      e.currentTarget.textContent = player.muted ? '🔇 Unmute' : '🔊 Mute';
+    });
+
     document.getElementById('sheetBackdrop')?.addEventListener('click', (e) => {
       if (e.target.id === 'sheetBackdrop' && e.currentTarget.dataset.dismissible === '1') {
         closeSheet();
@@ -206,9 +441,16 @@ window.AgencyApp = (() => {
       state.config = sessionData.config;
       state.user = sessionData.user;
       state.talentProfile = sessionData.talentProfile;
+      state.savedTalentIds = sessionData.savedTalentIds || [];
+      state.followedTalentIds = sessionData.followedTalentIds || [];
+
+      if (state.user.preferences?.reduceMotion) {
+        window.OffscriptMotion?.applyPreference(true);
+      }
 
       document.getElementById('headerAgencyName').textContent = state.config.agencyName;
-      updateBalanceUI(state.user.museBalance);
+      updateBalanceUI(state.user.museBalance, state.user.reservedBalance || 0);
+      renderMembershipUI();
 
       if (state.talentProfile) {
         document.getElementById('talentEntryContainer')?.classList.remove('hidden');
@@ -246,6 +488,8 @@ window.AgencyApp = (() => {
     closeSheet,
     playGiftOverlay,
     updateBalanceUI,
-    switchTab
+    switchTab,
+    loadMoments,
+    openReportSheet
   };
 })();
