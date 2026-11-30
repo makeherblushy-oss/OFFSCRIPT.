@@ -4,6 +4,7 @@ const { withTransaction } = require('../database/db');
 const { mutateMuseBalance } = require('../database/ledger');
 
 const MAX_AUTH_AGE_SECONDS = 86400; // 24 jam
+const FUTURE_CLOCK_SKEW_SECONDS = 60; // Toleransi 1 menit
 
 /**
  * Validasi kriptografi Telegram WebApp initData
@@ -28,6 +29,9 @@ function verifyTelegramInitData(rawInitData) {
   const nowSeconds = Math.floor(Date.now() / 1000);
   if (!authDate || nowSeconds - authDate > MAX_AUTH_AGE_SECONDS) {
     return { user: null, reason: 'EXPIRED_AUTH_DATE' };
+  }
+  if (authDate - nowSeconds > FUTURE_CLOCK_SKEW_SECONDS) {
+    return { user: null, reason: 'INVALID_FUTURE_AUTH_DATE' };
   }
 
   const dataCheckArr = [];
@@ -80,12 +84,15 @@ async function telegramAuth(req, res, next) {
 
     if (!tgUser || !tgUser.id) {
       console.warn(
-        `[AUTH REJECTED] path=${req.originalUrl} reason=${reason} len=${rawInitData ? rawInitData.length : 0}`
+        `[AUTH REJECTED] [${req.requestId}] path=${req.originalUrl} reason=${reason} len=${rawInitData ? rawInitData.length : 0}`
       );
       return res.status(401).json({
         ok: false,
-        error: 'UNAUTHORIZED',
-        message: `Sesi Telegram tidak valid (${reason}). Buka ulang aplikasi dari tombol di chat bot.`
+        error: {
+          code: 'UNAUTHORIZED',
+          message: `Sesi Telegram tidak valid (${reason}). Buka ulang aplikasi dari tombol di chat bot.`
+        },
+        requestId: req.requestId
       });
     }
 
@@ -115,19 +122,24 @@ async function telegramAuth(req, res, next) {
       }
 
       const initialRole = isOwner ? 'owner' : 'client';
+      const initialTitle = isOwner ? 'Creative Director' : 'The Guest';
+
       const inserted = await client.query(
-        `INSERT INTO users (telegram_id, username, first_name, role, muse_balance)
-         VALUES ($1, $2, $3, $4, 0)
+        `INSERT INTO users (telegram_id, username, first_name, role, title, muse_balance, reserved_balance)
+         VALUES ($1, $2, $3, $4, $5, 0, 0)
          RETURNING *`,
-        [telegramId, username, firstName, initialRole]
+        [telegramId, username, firstName, initialRole, initialTitle]
       );
 
       if (env.WELCOME_BONUS_MUSE > 0) {
         const bonusResult = await mutateMuseBalance(client, {
           telegramId,
           amount: env.WELCOME_BONUS_MUSE,
+          balanceType: 'available',
           txType: 'welcome_bonus',
-          description: `Welcome bonus anggota baru (+${env.WELCOME_BONUS_MUSE} ${env.CURRENCY_SYMBOL})`
+          referenceId: 'WELCOME',
+          description: `Welcome bonus anggota baru (+${env.WELCOME_BONUS_MUSE} ${env.CURRENCY_SYMBOL})`,
+          idempotencyKey: `welcome:${telegramId}`
         });
         inserted.rows[0].muse_balance = bonusResult.balance;
       }
@@ -138,19 +150,25 @@ async function telegramAuth(req, res, next) {
     if (userRecord.is_banned) {
       return res.status(403).json({
         ok: false,
-        error: 'ACCOUNT_RESTRICTED',
-        message: userRecord.ban_reason || 'Akun Anda sedang dibatasi oleh moderasi agensi.'
+        error: {
+          code: 'ACCOUNT_RESTRICTED',
+          message: userRecord.ban_reason || 'Akun Anda sedang dibatasi oleh moderasi agensi.'
+        },
+        requestId: req.requestId
       });
     }
 
     req.user = userRecord;
     return next();
   } catch (err) {
-    console.error('[AUTH ERROR]', err.message);
+    console.error(`[AUTH ERROR] [${req.requestId}]`, err.message);
     return res.status(500).json({
       ok: false,
-      error: 'AUTH_SERVER_ERROR',
-      message: 'Terjadi kesalahan saat memverifikasi akun.'
+      error: {
+        code: 'AUTH_SERVER_ERROR',
+        message: 'Terjadi kesalahan saat memverifikasi akun.'
+      },
+      requestId: req.requestId
     });
   }
 }
