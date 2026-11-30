@@ -11,6 +11,7 @@ const { sendSafeMessage } = require('./bot/notifier');
 const publicRoutes = require('./routes/publicRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
 const walletRoutes = require('./routes/walletRoutes');
+const talentRoutes = require('./routes/talentRoutes');
 const ownerRoutes = require('./routes/ownerRoutes');
 
 const app = express();
@@ -36,6 +37,7 @@ app.get('/health', (_req, res) => {
 app.use('/api/public', telegramAuth, publicRoutes);
 app.use('/api/bookings', telegramAuth, bookingRoutes);
 app.use('/api/wallet', telegramAuth, walletRoutes);
+app.use('/api/talent', telegramAuth, talentRoutes);
 app.use('/api/owner', telegramAuth, ownerRoutes);
 
 app.get('*', (_req, res) => {
@@ -77,7 +79,7 @@ async function processExpiredRequests() {
     for (const item of refundedItems) {
       await sendSafeMessage(
         item.client_id,
-        `⏳ Permintaan booking <code>${item.contract_code}</code> kedaluwarsa. Saldo <b>${item.price} ${env.CURRENCY_SYMBOL}</b> dikembalikan otomatis.`
+        `⏳ Permintaan booking <code>${item.contract_code}</code> telah kedaluwarsa karena belum dikonfirmasi talent. Saldo <b>${item.price} ${env.CURRENCY_SYMBOL}</b> dikembalikan otomatis.`
       );
     }
   } catch (err) {
