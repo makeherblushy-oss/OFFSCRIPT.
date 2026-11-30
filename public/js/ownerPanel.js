@@ -3,36 +3,18 @@ window.OwnerPanelModule = (() => {
 
   let activeSection = 'talents';
 
-  async function uploadAssetFile(file) {
-    const formData = new FormData();
-    formData.append('file', file);
-
-    const initData = window.Telegram?.WebApp?.initData || '';
-    const res = await fetch('/api/owner/upload', {
-      method: 'POST',
-      headers: {
-        'x-telegram-init-data': initData
-      },
-      body: formData
-    });
-
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.message || 'Gagal mengunggah file ke volume server.');
-    }
-    return data.url;
-  }
-
   function renderStudioShell(bodyHtml) {
     openSheet(`
       <span class="eyebrow">OWNER CONTROL STUDIO</span>
-      <h2 class="section-heading" style="margin-bottom:10px;">Agency Management</h2>
+      <h2 class="section-heading" style="margin-bottom:10px;">Agency Governance</h2>
 
       <div class="collection-pills" id="ownerStudioTabs" style="margin-bottom:14px;">
         <button type="button" class="pill ${activeSection === 'talents' ? 'active' : ''}" data-sec="talents">✦ Cast & Paket</button>
         <button type="button" class="pill ${activeSection === 'gifts' ? 'active' : ''}" data-sec="gifts">◈ Gift .webm</button>
         <button type="button" class="pill ${activeSection === 'promos' ? 'active' : ''}" data-sec="promos">❖ Kode Promo</button>
         <button type="button" class="pill ${activeSection === 'moments' ? 'active' : ''}" data-sec="moments">♪ Moments</button>
+        <button type="button" class="pill ${activeSection === 'moderation' ? 'active' : ''}" data-sec="moderation">⚖ Moderasi</button>
+        <button type="button" class="pill ${activeSection === 'audit' ? 'active' : ''}" data-sec="audit">≡ Audit Log</button>
       </div>
 
       <div id="ownerStudioBody">${bodyHtml}</div>
@@ -51,7 +33,7 @@ window.OwnerPanelModule = (() => {
 
     let talents = [];
     try {
-      const res = await window.AgencyAPI.get('/api/public/talents');
+      const res = await window.AgencyAPI.get('/api/owner/talents');
       talents = res.talents || [];
     } catch (err) {
       showToast(err.message);
@@ -60,20 +42,28 @@ window.OwnerPanelModule = (() => {
     const existingListHtml = talents.length === 0
       ? '<div class="empty-state" style="margin-bottom:14px;">Belum ada talent terdaftar. Tambahkan cast pertama di bawah.</div>'
       : talents.map((t) => {
-          const st = String(t.status || 'offline').toLowerCase();
+          const st = String(t.availability || 'rest').toLowerCase();
           return `
-            <div class="package-item">
+            <div class="package-item" style="align-items:flex-start;">
               <div>
                 <strong style="font-size:13px;">${escapeHtml(t.stage_name)}</strong>
-                <div class="section-meta">${escapeHtml(t.collection)} · ID: ${escapeHtml(t.telegram_id)}</div>
+                ${t.is_approved ? '' : '<span class="status-badge" style="margin-left:6px; color:var(--os-warning);">PENDING</span>'}
+                <div class="section-meta">${escapeHtml(t.collection)} · ID: <span class="mono-serial">${escapeHtml(t.telegram_id)}</span></div>
               </div>
-              <div style="display:flex; gap:6px; align-items:center;">
-                <select class="glass-input owner-status-select" data-id="${t.id}" style="padding:5px 8px; font-size:11px; width:auto;">
-                  <option value="available" ${st === 'available' ? 'selected' : ''}>● Online</option>
-                  <option value="busy" ${st === 'busy' ? 'selected' : ''}>◐ Busy</option>
-                  <option value="offline" ${st === 'offline' ? 'selected' : ''}>○ Offline</option>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+                ${!t.is_approved ? `
+                  <button type="button" class="btn-glass-primary btn-approve-talent" data-id="${t.id}" style="min-height:34px; padding:5px 10px; font-size:11px;">
+                    Approve
+                  </button>
+                ` : ''}
+                <select class="compact-select owner-status-select" data-id="${t.id}" style="min-height:34px; padding:4px 8px; font-size:11px;">
+                  <option value="available" ${st === 'available' ? 'selected' : ''}>● Available</option>
+                  <option value="scheduled" ${st === 'scheduled' ? 'selected' : ''}>◐ Scheduled</option>
+                  <option value="rest" ${st === 'rest' ? 'selected' : ''}>○ Rest Mode</option>
+                  <option value="suspended" ${st === 'suspended' ? 'selected' : ''}>⛔ Suspended</option>
+                  <option value="archived" ${st === 'archived' ? 'selected' : ''}>🗄 Archived</option>
                 </select>
-                <button type="button" class="btn-danger-ghost btn-del-talent" data-id="${t.id}" style="padding:6px 10px; font-size:11px;">
+                <button type="button" class="btn-danger-ghost btn-del-talent" data-id="${t.id}" style="min-height:34px; padding:5px 10px; font-size:11px;">
                   Hapus
                 </button>
               </div>
@@ -98,8 +88,7 @@ window.OwnerPanelModule = (() => {
         </select>
         <input type="text" id="tTagline" class="glass-input" placeholder="Tagline singkat karakter..." required />
         <textarea id="tBio" class="glass-input" rows="2" placeholder="Deskripsi karakter, gaya ketik & boundaries..."></textarea>
-        <input type="text" id="tVibes" class="glass-input" placeholder="Vibe tags pisahkan koma (contoh: Slow-burn, Deadpan Humor, Nocturnal)" />
-        <input type="number" id="tStartingPrice" class="glass-input" placeholder="Harga mulai (MUSE, contoh: 50)" value="50" min="1" required />
+        <input type="text" id="tVibes" class="glass-input" placeholder="Vibe tags pisahkan koma (contoh: slow-burn, humor, late-night)" />
         <label class="section-meta">Foto Avatar Talent (JPG/PNG/WEBP):</label>
         <input type="file" id="tAvatarFile" accept="image/*" class="glass-input" />
         <button type="submit" class="btn-glass-primary btn-full" id="saveTalentBtn">Simpan Talent ke Katalog</button>
@@ -111,18 +100,34 @@ window.OwnerPanelModule = (() => {
           <option value="">-- Pilih Talent --</option>
           ${talents.map((t) => `<option value="${t.id}">${escapeHtml(t.stage_name)}</option>`).join('')}
         </select>
-        <input type="text" id="pkgTitle" class="glass-input" placeholder="Nama Paket (contoh: Midnight Drive & Random Talk · 45 Menit)" required />
-        <input type="number" id="pkgDuration" class="glass-input" placeholder="Durasi (menit, contoh: 45)" value="45" min="5" required />
-        <input type="number" id="pkgPrice" class="glass-input" placeholder="Harga (MUSE, contoh: 50)" value="50" min="1" required />
+        <input type="text" id="pkgTitle" class="glass-input" placeholder="Nama Paket (contoh: Midnight Drive · 45 Menit)" required />
+        <input type="number" id="pkgDuration" class="glass-input" placeholder="Durasi (menit, contoh: 45)" value="45" min="15" max="240" required />
+        <input type="number" id="pkgPrice" class="glass-input" placeholder="Harga (MUSE, contoh: 50)" value="50" min="10" required />
         <button type="submit" class="btn-glass-ghost btn-full">Tambah Paket Sesi</button>
       </form>
     `);
+
+    document.querySelectorAll('.btn-approve-talent').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await window.AgencyAPI.patch(`/api/owner/talents/${btn.dataset.id}`, {
+            isApproved: true,
+            availability: 'available'
+          });
+          showToast('Talent disetujui & tampil di katalog!');
+          renderTalentsSection();
+          window.DiscoverModule?.loadTalents();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
 
     document.querySelectorAll('.owner-status-select').forEach((sel) => {
       sel.addEventListener('change', async () => {
         try {
           await window.AgencyAPI.patch(`/api/owner/talents/${sel.dataset.id}`, {
-            status: sel.value
+            availability: sel.value
           });
           showToast(`Status talent diubah ke ${sel.value.toUpperCase()}.`);
           window.DiscoverModule?.loadTalents();
@@ -134,8 +139,9 @@ window.OwnerPanelModule = (() => {
 
     document.querySelectorAll('.btn-del-talent').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        if (!confirm('Hapus / arsipkan talent ini dari katalog?')) return;
         try {
-          await window.AgencyAPI.delete(`/api/owner/talents/${btn.dataset.id}`);
+          await window.AgencyAPI.del(`/api/owner/talents/${btn.dataset.id}`);
           showToast('Talent dihapus dari katalog.');
           renderTalentsSection();
           window.DiscoverModule?.loadTalents();
@@ -152,10 +158,11 @@ window.OwnerPanelModule = (() => {
       saveBtn.textContent = 'Menyimpan...';
 
       try {
-        let avatarUrl = '';
+        const photos = [];
         const fileInput = document.getElementById('tAvatarFile');
         if (fileInput?.files?.length > 0) {
-          avatarUrl = await uploadAssetFile(fileInput.files[0]);
+          const uploaded = await window.AgencyAPI.uploadFile(fileInput.files[0]);
+          if (uploaded.url) photos.push(uploaded.url);
         }
 
         const vibesRaw = document.getElementById('tVibes').value;
@@ -167,13 +174,14 @@ window.OwnerPanelModule = (() => {
         await window.AgencyAPI.post('/api/owner/talents', {
           stageName: document.getElementById('tStageName').value.trim(),
           telegramId: document.getElementById('tTelegramId').value.trim(),
-          telegramUsername: document.getElementById('tUsername').value.trim().replace(/^@/, ''),
+          username: document.getElementById('tUsername').value.trim().replace(/^@/, ''),
           collection: document.getElementById('tCollection').value,
           tagline: document.getElementById('tTagline').value.trim(),
           bio: document.getElementById('tBio').value.trim(),
           vibeTags,
-          startingPriceMuse: Number(document.getElementById('tStartingPrice').value || 50),
-          avatarUrl
+          photos,
+          isApproved: true,
+          availability: 'available'
         });
 
         showToast('Talent berhasil ditambahkan!');
@@ -191,9 +199,10 @@ window.OwnerPanelModule = (() => {
       try {
         await window.AgencyAPI.post('/api/owner/packages', {
           talentId: Number(document.getElementById('pkgTalentId').value),
-          title: document.getElementById('pkgTitle').value.trim(),
+          name: document.getElementById('pkgTitle').value.trim(),
           durationMinutes: Number(document.getElementById('pkgDuration').value || 45),
-          priceMuse: Number(document.getElementById('pkgPrice').value || 50)
+          priceMuse: Number(document.getElementById('pkgPrice').value || 50),
+          isApproved: true
         });
         showToast('Paket sesi berhasil ditambahkan!');
         e.target.reset();
@@ -203,18 +212,50 @@ window.OwnerPanelModule = (() => {
     });
   }
 
-  function renderGiftsSection() {
+  async function renderGiftsSection() {
+    renderStudioShell('<div class="skeleton-row"></div>');
+    let gifts = [];
+    try {
+      const res = await window.AgencyAPI.get('/api/wallet/gifts');
+      gifts = res.gifts || [];
+    } catch (_) {}
+
+    const giftsHtml = gifts.length === 0
+      ? '<div class="empty-state" style="margin-bottom:14px;">Belum ada gift aktif.</div>'
+      : gifts.map((g) => `
+          <div class="package-item">
+            <div>
+              <strong style="font-size:13px;">${escapeHtml(g.name)}</strong>
+              <div class="section-meta"><span class="mono-serial">${Number(g.price_muse).toLocaleString('id-ID')} ◈</span> · ${escapeHtml(g.category || 'classic')}</div>
+            </div>
+            <button type="button" class="btn-danger-ghost btn-del-gift" data-id="${g.id}" style="min-height:34px; padding:5px 10px; font-size:11px;">Nonaktifkan</button>
+          </div>
+        `).join('');
+
     renderStudioShell(`
+      <div style="margin-bottom:14px;">${giftsHtml}</div>
       <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Upload Animated Gift (.webm)</h3>
       <p class="hero-caption">Gunakan video .webm dengan alpha transparency (VP9) agar animasi melayang bersih di layar.</p>
       <form id="createGiftForm" class="form-stack">
         <input type="text" id="gName" class="glass-input" placeholder="Nama Gift (contoh: Velvet Rose)" required />
-        <input type="number" id="gPrice" class="glass-input" placeholder="Harga Gift (MUSE, contoh: 25)" value="25" min="1" required />
+        <input type="number" id="gPrice" class="glass-input" placeholder="Harga Gift (MUSE, contoh: 25)" value="25" min="5" required />
         <label class="section-meta">File Animasi (.webm):</label>
         <input type="file" id="gWebmFile" accept="video/webm" class="glass-input" required />
         <button type="submit" class="btn-glass-primary btn-full" id="saveGiftBtn">Upload & Simpan Gift</button>
       </form>
     `);
+
+    document.querySelectorAll('.btn-del-gift').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await window.AgencyAPI.del(`/api/owner/gifts/${btn.dataset.id}`);
+          showToast('Gift dinonaktifkan.');
+          renderGiftsSection();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
 
     document.getElementById('createGiftForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -225,16 +266,16 @@ window.OwnerPanelModule = (() => {
       try {
         const file = document.getElementById('gWebmFile').files[0];
         if (!file) throw new Error('Pilih file .webm terlebih dahulu.');
-        const webmUrl = await uploadAssetFile(file);
+        const uploaded = await window.AgencyAPI.uploadFile(file);
 
         await window.AgencyAPI.post('/api/owner/gifts', {
           name: document.getElementById('gName').value.trim(),
           priceMuse: Number(document.getElementById('gPrice').value || 25),
-          webmUrl
+          webmUrl: uploaded.url
         });
 
         showToast('Gift animasi .webm berhasil ditambahkan!');
-        e.target.reset();
+        renderGiftsSection();
       } catch (err) {
         showToast(err.message);
       } finally {
@@ -274,7 +315,7 @@ window.OwnerPanelModule = (() => {
   async function renderMomentsSection() {
     let talents = [];
     try {
-      const res = await window.AgencyAPI.get('/api/public/talents');
+      const res = await window.AgencyAPI.get('/api/owner/talents');
       talents = res.talents || [];
     } catch (_) {}
 
@@ -301,10 +342,88 @@ window.OwnerPanelModule = (() => {
         });
         showToast('Moment berhasil dipublikasikan ke Lounge!');
         e.target.reset();
+        window.AgencyApp.loadMoments?.();
       } catch (err) {
         showToast(err.message);
       }
     });
+  }
+
+  async function renderModerationSection() {
+    renderStudioShell('<div class="skeleton-row"></div>');
+    try {
+      const res = await window.AgencyAPI.get('/api/owner/reports');
+      const reports = res.reports || [];
+
+      if (reports.length === 0) {
+        renderStudioShell('<div class="empty-state">Tidak ada laporan moderasi atau sengketa terbuka saat ini.</div>');
+        return;
+      }
+
+      const listHtml = reports.map((r) => `
+        <div class="package-item" style="flex-direction:column; align-items:stretch;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:12.5px;">#${r.id} · ${escapeHtml(r.target_type.toUpperCase())} (${escapeHtml(r.target_id)})</strong>
+            <span class="status-badge">${escapeHtml(r.status.toUpperCase())}</span>
+          </div>
+          <div class="section-meta">Alasan: ${escapeHtml(r.reason)}</div>
+          ${r.details ? `<p style="font-size:12px; color:var(--os-text);">${escapeHtml(r.details)}</p>` : ''}
+          ${r.status === 'open' ? `
+            <div class="hero-actions" style="margin-top:6px;">
+              <button type="button" class="btn-glass-primary owner-report-act" data-id="${r.id}" data-status="resolved" style="min-height:34px; padding:5px 12px; font-size:11px;">Tandai Selesai</button>
+              <button type="button" class="btn-glass-ghost owner-report-act" data-id="${r.id}" data-status="dismissed" style="min-height:34px; padding:5px 12px; font-size:11px;">Abaikan</button>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+
+      renderStudioShell(listHtml);
+
+      document.querySelectorAll('.owner-report-act').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await window.AgencyAPI.patch(`/api/owner/reports/${btn.dataset.id}`, {
+              status: btn.dataset.status
+            });
+            showToast('Status laporan diperbarui.');
+            renderModerationSection();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+    } catch (err) {
+      renderStudioShell(`<div class="empty-state">${escapeHtml(err.message)}</div>`);
+    }
+  }
+
+  async function renderAuditSection() {
+    renderStudioShell('<div class="skeleton-row"></div>');
+    try {
+      const res = await window.AgencyAPI.get('/api/owner/audit-logs');
+      const logs = res.logs || [];
+
+      if (logs.length === 0) {
+        renderStudioShell('<div class="empty-state">Belum ada catatan audit log.</div>');
+        return;
+      }
+
+      const listHtml = logs.map((l) => `
+        <div class="ledger-item" style="padding:12px;">
+          <div class="ledger-row">
+            <div>
+              <strong style="font-size:12.5px;">${escapeHtml(l.action)}</strong>
+              <div class="section-meta">${escapeHtml(l.entity_type)} #${escapeHtml(l.entity_id || '-')} · Actor: <span class="mono-serial">${escapeHtml(l.actor_id)}</span></div>
+            </div>
+            <span class="section-meta">${new Date(l.created_at).toLocaleDateString('id-ID')}</span>
+          </div>
+        </div>
+      `).join('');
+
+      renderStudioShell(listHtml);
+    } catch (err) {
+      renderStudioShell(`<div class="empty-state">${escapeHtml(err.message)}</div>`);
+    }
   }
 
   function loadStudioSection(sec) {
@@ -312,6 +431,8 @@ window.OwnerPanelModule = (() => {
     if (sec === 'gifts') return renderGiftsSection();
     if (sec === 'promos') return renderPromosSection();
     if (sec === 'moments') return renderMomentsSection();
+    if (sec === 'moderation') return renderModerationSection();
+    if (sec === 'audit') return renderAuditSection();
   }
 
   function openOwnerStudio() {
