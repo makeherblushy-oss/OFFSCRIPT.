@@ -1,14 +1,34 @@
 window.AgencyAPI = (() => {
   const tg = window.Telegram?.WebApp;
 
-  function getInitData() {
-    return tg?.initData || '';
+  function extractInitData() {
+    if (tg?.initData && tg.initData.length > 0) {
+      sessionStorage.setItem('tg_init_data', tg.initData);
+      return tg.initData;
+    }
+
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const fromHash = hashParams.get('tgWebAppData');
+    if (fromHash) {
+      sessionStorage.setItem('tg_init_data', fromHash);
+      return fromHash;
+    }
+
+    const queryParams = new URLSearchParams(window.location.search);
+    const fromQuery = queryParams.get('tgWebAppData');
+    if (fromQuery) {
+      sessionStorage.setItem('tg_init_data', fromQuery);
+      return fromQuery;
+    }
+
+    return sessionStorage.getItem('tg_init_data') || '';
   }
 
   async function request(path, options = {}) {
+    const initData = extractInitData();
     const headers = {
       'Content-Type': 'application/json',
-      'x-telegram-init-data': getInitData(),
+      'x-telegram-init-data': initData,
       ...(options.headers || {})
     };
 
@@ -19,7 +39,7 @@ window.AgencyAPI = (() => {
 
     const data = await response.json().catch(() => ({
       ok: false,
-      message: 'Respon server tidak valid.'
+      message: `Respon server tidak valid (HTTP ${response.status}).`
     }));
 
     if (!response.ok || !data.ok) {
@@ -36,7 +56,7 @@ window.AgencyAPI = (() => {
     const response = await fetch('/api/owner/upload', {
       method: 'POST',
       headers: {
-        'x-telegram-init-data': getInitData()
+        'x-telegram-init-data': extractInitData()
       },
       body: formData
     });
