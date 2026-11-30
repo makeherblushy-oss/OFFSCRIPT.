@@ -1,15 +1,36 @@
+const crypto = require('crypto');
 const express = require('express');
 const env = require('../config/env');
 const { query, withTransaction } = require('../database/db');
-const { mutateMuseBalance } = require('../database/ledger');
-const { requireTermsAccepted } = require('../middleware/rbac');
+const {
+  holdEscrowMuse,
+  releaseEscrowMuse,
+  settleEscrowMuse
+} = require('../database/ledger');
+const { requireTermsAccepted, ACTIVE_RULES_VERSION } = require('../middleware/rbac');
 const { notifyTalentNewRequest, sendSafeMessage } = require('../bot/notifier');
 
 const router = express.Router();
 
+function sendError(req, res, statusCode, code, message) {
+  return res.status(statusCode).json({
+    ok: false,
+    error: { code, message },
+    requestId: req.requestId
+  });
+}
+
 function generateContractCode() {
-  const num = Math.floor(100000 + Math.random() * 900000);
+  const num = crypto.randomInt(100000, 999999);
   return `SESSION-${num}`;
+}
+
+async function logContractEvent(client, { contractId, actorId, eventType, fromStatus, toStatus, metadata = {} }) {
+  await client.query(
+    `INSERT INTO contract_events (contract_id, actor_id, event_type, from_status, to_status, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+    [contractId, actorId || null, eventType, fromStatus || null, toStatus || null, JSON.stringify(metadata)]
+  );
 }
 
 /**
@@ -22,10 +43,11 @@ router.get('/', requireTermsAccepted, async (req, res) => {
     const result = await query(
       `SELECT c.*, t.stage_name, t.collection, t.photos[1] AS talent_photo,
               t.telegram_id AS talent_tg_id,
-              CASE WHEN c.status IN ('confirmed', 'scheduled', 'active', 'paused', 'completed', 'settled')
+              CASE WHEN c.status IN ('confirmed', 'scheduled', 'active', 'paused', 'completed')
                    THEN u_t.username ELSE NULL END AS unlocked_talent_username,
               u_c.first_name AS client_name,
-              p.name AS package_name, p.duration_minutes,
+              COALESCE(c.package_snapshot->>'name', p.name) AS package_name,
+              COALESCE((c.package_snapshot->>'duration_minutes')::int, p.duration_minutes) AS duration_minutes,
               r.rating AS review_rating, r.comment AS review_comment
        FROM contracts c
        JOIN talents t ON t.id = c.talent_id
@@ -35,26 +57,86 @@ router.get('/', requireTermsAccepted, async (req, res) => {
        LEFT JOIN reviews r ON r.contract_id = c.id
        WHERE c.client_id = $1 OR t.telegram_id = $1
        ORDER BY c.created_at DESC
-       LIMIT 40`,
+       LIMIT 50`,
       [tgId]
     );
 
     return res.json({ ok: true, bookings: result.rows });
   } catch (err) {
-    console.error('[BOOKINGS GET]', err.message);
-    return res.status(500).json({ ok: false, message: 'Gagal memuat daftar kontrak.' });
+    console.error(`[BOOKINGS GET] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'BOOKINGS_FETCH_FAILED', 'Gagal memuat daftar kontrak.');
+  }
+});
+
+/**
+ * GET /api/bookings/:id
+ * Mengambil detail tiket digital, snapshot kontrak, dan log timeline untuk pihak berwenang
+ */
+router.get('/:id', requireTermsAccepted, async (req, res) => {
+  try {
+    const contractId = parseInt(req.params.id, 10);
+    if (!contractId) return sendError(req, res, 400, 'INVALID_ID', 'ID kontrak tidak valid.');
+
+    const tgId = String(req.user.telegram_id);
+    const result = await query(
+      `SELECT c.*, t.stage_name, t.collection, t.photos[1] AS talent_photo,
+              t.telegram_id AS talent_tg_id, t.timezone AS talent_timezone,
+              CASE WHEN c.status IN ('confirmed', 'scheduled', 'active', 'paused', 'completed')
+                   THEN u_t.username ELSE NULL END AS unlocked_talent_username,
+              u_c.first_name AS client_name,
+              COALESCE(c.package_snapshot->>'name', p.name) AS package_name,
+              COALESCE((c.package_snapshot->>'duration_minutes')::int, p.duration_minutes) AS duration_minutes,
+              r.rating AS review_rating, r.comment AS review_comment
+       FROM contracts c
+       JOIN talents t ON t.id = c.talent_id
+       JOIN users u_t ON u_t.telegram_id = t.telegram_id
+       JOIN users u_c ON u_c.telegram_id = c.client_id
+       JOIN service_packages p ON p.id = c.package_id
+       LEFT JOIN reviews r ON r.contract_id = c.id
+       WHERE c.id = $1`,
+      [contractId]
+    );
+
+    if (result.rowCount === 0) {
+      return sendError(req, res, 404, 'CONTRACT_NOT_FOUND', 'Tiket kontrak tidak ditemukan.');
+    }
+
+    const contract = result.rows[0];
+    const isStaff = ['owner', 'manager', 'moderator'].includes(req.user.role);
+    if (String(contract.client_id) !== tgId && String(contract.talent_tg_id) !== tgId && !isStaff) {
+      return sendError(req, res, 403, 'FORBIDDEN', 'Anda tidak memiliki akses ke kontrak ini.');
+    }
+
+    const eventsRes = await query(
+      `SELECT id, event_type, from_status, to_status, metadata, created_at
+       FROM contract_events
+       WHERE contract_id = $1
+       ORDER BY created_at ASC`,
+      [contractId]
+    );
+
+    return res.json({
+      ok: true,
+      contract,
+      events: eventsRes.rows,
+      serverTime: new Date().toISOString()
+    });
+  } catch (err) {
+    console.error(`[BOOKING DETAIL] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'BOOKING_DETAIL_FAILED', 'Gagal memuat detail tiket.');
   }
 });
 
 /**
  * POST /api/bookings
- * Membuat booking baru, mengunci slot, dan menahan saldo MUSE Credits
+ * Membuat booking baru, mengunci snapshot paket & boundaries, dan menahan saldo escrow MUSE
  */
 router.post('/', requireTermsAccepted, async (req, res) => {
   try {
     const {
       talentId,
       packageId,
+      scheduledStartAt = null,
       clientNotes = '',
       publicInteraction = false,
       publicationConsent = false,
@@ -62,10 +144,13 @@ router.post('/', requireTermsAccepted, async (req, res) => {
     } = req.body;
 
     if (!consentAccepted) {
-      return res.status(400).json({
-        ok: false,
-        message: 'Anda wajib menyetujui seluruh poin kontrak sesi dan boundaries sebelum checkout.'
-      });
+      return sendError(
+        req,
+        res,
+        400,
+        'CONSENT_REQUIRED',
+        'Anda wajib menyetujui seluruh poin kontrak sesi dan boundaries sebelum checkout.'
+      );
     }
 
     const created = await withTransaction(async (client) => {
@@ -79,12 +164,35 @@ router.post('/', requireTermsAccepted, async (req, res) => {
       if (String(talent.telegram_id) === String(req.user.telegram_id)) {
         throw new Error('SELF_BOOKING_FORBIDDEN');
       }
-      if (talent.availability !== 'available') {
+      if (!talent.is_approved || talent.vacation_mode || talent.availability !== 'available') {
         throw new Error('TALENT_UNAVAILABLE');
       }
 
+      // Cek blokir antar pengguna
+      const blockRes = await client.query(
+        `SELECT 1 FROM blocked_users
+         WHERE (blocker_id = $1 AND blocked_id = $2)
+            OR (blocker_id = $2 AND blocked_id = $1)`,
+        [req.user.telegram_id, talent.telegram_id]
+      );
+      if (blockRes.rowCount > 0) {
+        throw new Error('INTERACTION_BLOCKED');
+      }
+
+      // Cek kapasitas sesi aktif/berjalan milik talent
+      const talentLoadRes = await client.query(
+        `SELECT COUNT(*)::int AS active_count
+         FROM contracts
+         WHERE talent_id = $1 AND status IN ('confirmed', 'scheduled', 'active', 'paused')`,
+        [talent.id]
+      );
+      if (talentLoadRes.rows[0].active_count >= (talent.max_concurrent_sessions || 1)) {
+        throw new Error('TALENT_CAPACITY_FULL');
+      }
+
       const pkgRes = await client.query(
-        'SELECT * FROM service_packages WHERE id = $1 AND talent_id = $2 AND is_active = TRUE',
+        `SELECT * FROM service_packages
+         WHERE id = $1 AND talent_id = $2 AND is_active = TRUE AND is_approved = TRUE`,
         [packageId, talent.id]
       );
       if (pkgRes.rowCount === 0) throw new Error('PACKAGE_NOT_FOUND');
@@ -95,53 +203,89 @@ router.post('/', requireTermsAccepted, async (req, res) => {
       }
 
       const activeCheck = await client.query(
-        `SELECT 1 FROM contracts
-         WHERE client_id = $1 AND status IN ('requested', 'confirmed', 'active', 'paused')`,
+        `SELECT COUNT(*)::int AS total FROM contracts
+         WHERE client_id = $1 AND status IN ('requested', 'reschedule_proposed', 'confirmed', 'scheduled', 'active', 'paused')`,
         [req.user.telegram_id]
       );
-      if (activeCheck.rowCount >= 2) {
+      if (activeCheck.rows[0].total >= 2) {
         throw new Error('MAX_ACTIVE_BOOKINGS');
       }
 
       const contractCode = generateContractCode();
       const expiresAt = new Date(Date.now() + env.REQUEST_TIMEOUT_MINUTES * 60 * 1000);
+      const parsedStart = scheduledStartAt ? new Date(scheduledStartAt) : null;
+      if (parsedStart && Number.isNaN(parsedStart.getTime())) {
+        throw new Error('INVALID_SCHEDULE_TIME');
+      }
 
-      if (pkg.price_muse > 0) {
-        await mutateMuseBalance(client, {
+      const packageSnapshot = {
+        id: pkg.id,
+        name: pkg.name,
+        description: pkg.description,
+        deliverables: pkg.deliverables || [],
+        exclusions: pkg.exclusions || [],
+        duration_minutes: pkg.duration_minutes,
+        price_muse: pkg.price_muse
+      };
+
+      const hasCharge = pkg.price_muse > 0;
+      if (hasCharge) {
+        await holdEscrowMuse(client, {
           telegramId: req.user.telegram_id,
-          amount: -pkg.price_muse,
-          txType: 'booking_hold',
-          referenceId: contractCode,
-          description: `Hold saldo kontrak ${contractCode} (${talent.stage_name})`
+          amount: pkg.price_muse,
+          contractCode,
+          idempotencyKey: `hold:${contractCode}`
         });
       }
 
       const contractRes = await client.query(
         `INSERT INTO contracts (
-          contract_code, client_id, talent_id, package_id, status, currency, price,
-          boundaries_snapshot, client_notes, public_interaction, publication_consent,
-          client_accepted_at, request_expires_at
-        ) VALUES ($1, $2, $3, $4, 'requested', 'MUSE', $5, $6, $7, $8, $9, NOW(), $10)
+          contract_code, client_id, talent_id, package_id, status, payment_status,
+          currency, price, package_snapshot, boundaries_snapshot, rules_version,
+          client_notes, public_interaction, publication_consent,
+          client_accepted_at, request_expires_at, scheduled_start_at
+        ) VALUES ($1, $2, $3, $4, 'requested', $5, 'MUSE', $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, NOW(), $13, $14)
         RETURNING *`,
         [
           contractCode,
           req.user.telegram_id,
           talent.id,
           pkg.id,
+          hasCharge ? 'held' : 'unpaid',
           pkg.price_muse,
-          talent.boundaries,
+          JSON.stringify(packageSnapshot),
+          JSON.stringify(talent.boundaries || {}),
+          ACTIVE_RULES_VERSION,
           String(clientNotes || '').trim().slice(0, 300) || null,
           Boolean(publicInteraction),
           Boolean(publicationConsent),
-          expiresAt
+          expiresAt,
+          parsedStart
         ]
       );
 
-      return {
-        contract: contractRes.rows[0],
-        talent,
-        pkg
-      };
+      const newContract = contractRes.rows[0];
+      await logContractEvent(client, {
+        contractId: newContract.id,
+        actorId: req.user.telegram_id,
+        eventType: 'booking_requested',
+        fromStatus: null,
+        toStatus: 'requested',
+        metadata: { price: pkg.price_muse, packageName: pkg.name }
+      });
+
+      await client.query(
+        `INSERT INTO notification_jobs (dedupe_key, recipient_telegram_id, event_type, payload)
+         VALUES ($1, $2, 'booking_requested', $3::jsonb)
+         ON CONFLICT (dedupe_key) DO NOTHING`,
+        [
+          `booking_requested:${contractCode}`,
+          talent.telegram_id,
+          JSON.stringify({ contractCode, packageName: pkg.name, price: pkg.price_muse })
+        ]
+      );
+
+      return { contract: newContract, talent, pkg };
     });
 
     await notifyTalentNewRequest(
@@ -153,35 +297,41 @@ router.post('/', requireTermsAccepted, async (req, res) => {
     return res.json({
       ok: true,
       contract: created.contract,
-      message: `Kontrak ${created.contract.contract_code} terkirim. Menunggu konfirmasi talent.`
+      message: `Tiket ${created.contract.contract_code} terkirim. Menunggu konfirmasi talent.`
     });
   } catch (err) {
     const map = {
       TALENT_NOT_FOUND: 'Talent tidak ditemukan.',
       SELF_BOOKING_FORBIDDEN: 'Anda tidak dapat memesan profil sendiri.',
       TALENT_UNAVAILABLE: 'Talent sedang tidak membuka slot saat ini.',
+      TALENT_CAPACITY_FULL: 'Kapasitas sesi aktif talent sedang penuh.',
+      INTERACTION_BLOCKED: 'Interaksi dengan talent ini tidak tersedia.',
       PACKAGE_NOT_FOUND: 'Paket layanan tidak tersedia.',
       ADULT_ONLY_PACKAGE: 'Paket ini khusus untuk anggota dewasa (18+) terverifikasi.',
       MAX_ACTIVE_BOOKINGS: 'Anda masih memiliki 2 sesi aktif/menunggu konfirmasi.',
-      INSUFFICIENT_MUSE: `Saldo ${env.CURRENCY_NAME} Anda tidak mencukupi.`
+      INVALID_SCHEDULE_TIME: 'Format waktu jadwal tidak valid.',
+      INSUFFICIENT_MUSE: `Saldo ${env.CURRENCY_NAME} tersedia Anda tidak mencukupi.`
     };
-    return res.status(400).json({ ok: false, message: map[err.message] || 'Gagal membuat booking.' });
+    const code = map[err.message] ? err.message : 'BOOKING_CREATE_FAILED';
+    const msg = map[err.message] || 'Gagal membuat booking.';
+    return sendError(req, res, 400, code, msg);
   }
 });
 
 /**
  * POST /api/bookings/:id/action
- * Transisi state sesi: cancel | start | pause | resume | complete | stop_safety
+ * State machine sesi: cancel | reschedule | confirm_change | start | pause | resume | complete | stop_safety
  */
 router.post('/:id/action', requireTermsAccepted, async (req, res) => {
   try {
-    const contractId = req.params.id;
-    const { action, reason = '' } = req.body;
+    const contractId = parseInt(req.params.id, 10);
+    const { action, reason = '', proposedStartAt = null } = req.body;
     const tgId = String(req.user.telegram_id);
 
     const updated = await withTransaction(async (client) => {
       const resContract = await client.query(
-        `SELECT c.*, t.telegram_id AS talent_tg_id, t.stage_name, p.duration_minutes
+        `SELECT c.*, t.telegram_id AS talent_tg_id, t.stage_name,
+                COALESCE((c.package_snapshot->>'duration_minutes')::int, p.duration_minutes) AS duration_minutes
          FROM contracts c
          JOIN talents t ON t.id = c.talent_id
          JOIN service_packages p ON p.id = c.package_id
@@ -193,32 +343,119 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
 
       const isClient = String(c.client_id) === tgId;
       const isTalent = String(c.talent_tg_id) === tgId;
-      if (!isClient && !isTalent && req.user.role !== 'owner') {
+      const isOwner = ['owner', 'manager'].includes(req.user.role);
+      if (!isClient && !isTalent && !isOwner) {
         throw new Error('FORBIDDEN');
       }
 
       if (action === 'cancel') {
-        if (!['requested', 'confirmed'].includes(c.status)) {
+        if (!['requested', 'reschedule_proposed', 'confirmed', 'scheduled'].includes(c.status)) {
           throw new Error('CANNOT_CANCEL_ACTIVE');
         }
-        await client.query(
-          `UPDATE contracts SET status = 'cancelled', updated_at = NOW() WHERE id = $1`,
-          [c.id]
+
+        const shouldRefund = c.currency === 'MUSE' && c.price > 0 && c.payment_status === 'held';
+        const r = await client.query(
+          `UPDATE contracts
+           SET status = 'cancelled',
+               payment_status = $2,
+               cancel_reason = $3,
+               updated_at = NOW()
+           WHERE id = $1 RETURNING *`,
+          [c.id, shouldRefund ? 'refunded' : c.payment_status, String(reason || 'Dibatalkan pengguna').slice(0, 200)]
         );
-        if (c.currency === 'MUSE' && c.price > 0) {
-          await mutateMuseBalance(client, {
-            telegramId: String(c.client_id),
+
+        if (shouldRefund) {
+          await releaseEscrowMuse(client, {
+            telegramId: c.client_id,
             amount: c.price,
-            txType: 'booking_refund',
-            referenceId: c.contract_code,
-            description: `Pembatalan kontrak ${c.contract_code}`
+            contractCode: c.contract_code,
+            reason: 'Pembatalan reservasi sebelum sesi berjalan',
+            idempotencyKey: `cancel_refund:${c.contract_code}`
           });
         }
-        return { ...c, status: 'cancelled' };
+
+        await logContractEvent(client, {
+          contractId: c.id,
+          actorId: req.user.telegram_id,
+          eventType: 'booking_cancelled',
+          fromStatus: c.status,
+          toStatus: 'cancelled',
+          metadata: { refunded: shouldRefund, reason }
+        });
+
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+      }
+
+      if (action === 'reschedule') {
+        if (!['requested', 'confirmed', 'scheduled'].includes(c.status)) {
+          throw new Error('INVALID_STATE');
+        }
+        const nextDate = new Date(proposedStartAt);
+        if (!proposedStartAt || Number.isNaN(nextDate.getTime())) {
+          throw new Error('INVALID_SCHEDULE_TIME');
+        }
+
+        const payload = {
+          proposedBy: tgId,
+          proposedStartAt: nextDate.toISOString(),
+          note: String(reason || '').trim().slice(0, 200)
+        };
+        const newExpiry = new Date(Date.now() + env.REQUEST_TIMEOUT_MINUTES * 60 * 1000);
+
+        const r = await client.query(
+          `UPDATE contracts
+           SET status = 'reschedule_proposed',
+               reschedule_payload = $2::jsonb,
+               request_expires_at = $3,
+               updated_at = NOW()
+           WHERE id = $1 RETURNING *`,
+          [c.id, JSON.stringify(payload), newExpiry]
+        );
+
+        await logContractEvent(client, {
+          contractId: c.id,
+          actorId: req.user.telegram_id,
+          eventType: 'reschedule_proposed',
+          fromStatus: c.status,
+          toStatus: 'reschedule_proposed',
+          metadata: payload
+        });
+
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+      }
+
+      if (action === 'confirm_change') {
+        if (c.status !== 'reschedule_proposed' || !c.reschedule_payload) {
+          throw new Error('INVALID_STATE');
+        }
+        if (String(c.reschedule_payload.proposedBy) === tgId) {
+          throw new Error('CANNOT_CONFIRM_OWN_PROPOSAL');
+        }
+
+        const r = await client.query(
+          `UPDATE contracts
+           SET status = 'confirmed',
+               scheduled_start_at = $2,
+               reschedule_payload = NULL,
+               updated_at = NOW()
+           WHERE id = $1 RETURNING *`,
+          [c.id, c.reschedule_payload.proposedStartAt]
+        );
+
+        await logContractEvent(client, {
+          contractId: c.id,
+          actorId: req.user.telegram_id,
+          eventType: 'reschedule_confirmed',
+          fromStatus: 'reschedule_proposed',
+          toStatus: 'confirmed',
+          metadata: { confirmedStartAt: c.reschedule_payload.proposedStartAt }
+        });
+
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
       }
 
       if (action === 'start') {
-        if (c.status !== 'confirmed') throw new Error('INVALID_STATE');
+        if (!['confirmed', 'scheduled'].includes(c.status)) throw new Error('INVALID_STATE');
         const endsAt = new Date(Date.now() + c.duration_minutes * 60 * 1000);
         const r = await client.query(
           `UPDATE contracts
@@ -226,7 +463,17 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
            WHERE id = $2 RETURNING *`,
           [endsAt, c.id]
         );
-        return r.rows[0];
+
+        await logContractEvent(client, {
+          contractId: c.id,
+          actorId: req.user.telegram_id,
+          eventType: 'session_started',
+          fromStatus: c.status,
+          toStatus: 'active',
+          metadata: { endsAt: endsAt.toISOString() }
+        });
+
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
       }
 
       if (action === 'pause') {
@@ -238,7 +485,17 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
            WHERE id = $2 RETURNING *`,
           [rem, c.id]
         );
-        return r.rows[0];
+
+        await logContractEvent(client, {
+          contractId: c.id,
+          actorId: req.user.telegram_id,
+          eventType: 'session_paused',
+          fromStatus: 'active',
+          toStatus: 'paused',
+          metadata: { remainingSeconds: rem }
+        });
+
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
       }
 
       if (action === 'resume') {
@@ -251,30 +508,84 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
            WHERE id = $2 RETURNING *`,
           [newEndsAt, c.id]
         );
-        return r.rows[0];
+
+        await logContractEvent(client, {
+          contractId: c.id,
+          actorId: req.user.telegram_id,
+          eventType: 'session_resumed',
+          fromStatus: 'paused',
+          toStatus: 'active',
+          metadata: { newEndsAt: newEndsAt.toISOString() }
+        });
+
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
       }
 
       if (action === 'complete') {
         if (!['active', 'paused', 'confirmed'].includes(c.status)) {
           throw new Error('INVALID_STATE');
         }
+
+        const shouldSettle = c.currency === 'MUSE' && c.price > 0 && c.payment_status === 'held';
         const r = await client.query(
           `UPDATE contracts
-           SET status = 'completed', completed_at = NOW(), updated_at = NOW()
+           SET status = 'completed',
+               payment_status = $2,
+               completed_at = NOW(),
+               updated_at = NOW()
            WHERE id = $1 RETURNING *`,
-          [c.id]
+          [c.id, shouldSettle ? 'settled' : c.payment_status]
         );
-        return r.rows[0];
+
+        if (shouldSettle) {
+          await settleEscrowMuse(client, {
+            clientId: c.client_id,
+            talentTelegramId: c.talent_tg_id,
+            totalAmount: c.price,
+            talentPayoutAmount: c.price,
+            contractCode: c.contract_code,
+            idempotencyKey: `settle:${c.contract_code}`
+          });
+        }
+
+        await logContractEvent(client, {
+          contractId: c.id,
+          actorId: req.user.telegram_id,
+          eventType: 'session_completed',
+          fromStatus: c.status,
+          toStatus: 'completed',
+          metadata: { settled: shouldSettle, payout: c.price }
+        });
+
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
       }
 
       if (action === 'stop_safety') {
+        const cleanReason = String(reason || 'Sinyal STOP keselamatan diaktifkan').slice(0, 300);
         const r = await client.query(
           `UPDATE contracts
            SET status = 'disputed', dispute_reason = $1, updated_at = NOW()
            WHERE id = $2 RETURNING *`,
-          [String(reason || 'Sinyal STOP keselamatan diaktifkan').slice(0, 300), c.id]
+          [cleanReason, c.id]
         );
-        return r.rows[0];
+
+        await client.query(
+          `INSERT INTO disputes (contract_id, opened_by, reason, status)
+           VALUES ($1, $2, $3, 'open')
+           ON CONFLICT (contract_id) DO NOTHING`,
+          [c.id, req.user.telegram_id, cleanReason]
+        );
+
+        await logContractEvent(client, {
+          contractId: c.id,
+          actorId: req.user.telegram_id,
+          eventType: 'safety_stop_triggered',
+          fromStatus: c.status,
+          toStatus: 'disputed',
+          metadata: { reason: cleanReason }
+        });
+
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
       }
 
       throw new Error('UNKNOWN_ACTION');
@@ -290,23 +601,23 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
 
     return res.json({ ok: true, contract: updated });
   } catch (err) {
-    console.error('[BOOKING ACTION]', err.message);
-    return res.status(400).json({ ok: false, message: `Aksi gagal: ${err.message}` });
+    console.error(`[BOOKING ACTION] [${req.requestId}]`, err.message);
+    return sendError(req, res, 400, err.message || 'BOOKING_ACTION_FAILED', `Aksi gagal: ${err.message}`);
   }
 });
 
 /**
  * POST /api/bookings/:id/review
- * Mengirim ulasan opsional untuk kontrak yang telah selesai
+ * Mengirim ulasan terverifikasi (maksimal 1 per sesi selesai)
  */
 router.post('/:id/review', requireTermsAccepted, async (req, res) => {
   try {
-    const contractId = req.params.id;
+    const contractId = parseInt(req.params.id, 10);
     const { rating, comment = '' } = req.body;
     const numRating = parseInt(rating, 10);
 
     if (!numRating || numRating < 1 || numRating > 5) {
-      return res.status(400).json({ ok: false, message: 'Pilih rating bintang 1 sampai 5.' });
+      return sendError(req, res, 400, 'INVALID_RATING', 'Pilih rating bintang 1 sampai 5.');
     }
 
     const contractRes = await query(
@@ -314,15 +625,15 @@ router.post('/:id/review', requireTermsAccepted, async (req, res) => {
       [contractId]
     );
     if (contractRes.rowCount === 0) {
-      return res.status(404).json({ ok: false, message: 'Kontrak tidak ditemukan.' });
+      return sendError(req, res, 404, 'CONTRACT_NOT_FOUND', 'Kontrak tidak ditemukan.');
     }
     const c = contractRes.rows[0];
 
     if (String(c.client_id) !== String(req.user.telegram_id)) {
-      return res.status(403).json({ ok: false, message: 'Hanya klien pemesan yang dapat menulis ulasan.' });
+      return sendError(req, res, 403, 'FORBIDDEN', 'Hanya klien pemesan yang dapat menulis ulasan.');
     }
-    if (!['completed', 'settled'].includes(c.status)) {
-      return res.status(400).json({ ok: false, message: 'Ulasan hanya dapat diberikan setelah sesi selesai.' });
+    if (c.status !== 'completed') {
+      return sendError(req, res, 400, 'SESSION_NOT_COMPLETED', 'Ulasan hanya dapat diberikan setelah sesi selesai.');
     }
 
     await query(
@@ -334,8 +645,8 @@ router.post('/:id/review', requireTermsAccepted, async (req, res) => {
 
     return res.json({ ok: true, message: 'Terima kasih atas ulasan Anda.' });
   } catch (err) {
-    console.error('[BOOKING REVIEW]', err.message);
-    return res.status(500).json({ ok: false, message: 'Gagal menyimpan ulasan.' });
+    console.error(`[BOOKING REVIEW] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'REVIEW_SAVE_FAILED', 'Gagal menyimpan ulasan.');
   }
 });
 
