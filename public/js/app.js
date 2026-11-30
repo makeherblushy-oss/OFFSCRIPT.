@@ -210,6 +210,10 @@ window.AgencyApp = (() => {
       document.getElementById('headerAgencyName').textContent = state.config.agencyName;
       updateBalanceUI(state.user.museBalance);
 
+      if (state.talentProfile) {
+        document.getElementById('talentEntryContainer')?.classList.remove('hidden');
+      }
+
       if (state.user.role === 'owner') {
         document.getElementById('ownerEntryContainer')?.classList.remove('hidden');
       }
