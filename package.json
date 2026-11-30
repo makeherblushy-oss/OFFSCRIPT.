@@ -1,0 +1,21 @@
+{
+  "name": "offscript-agency",
+  "version": "1.0.0",
+  "description": "Curated RP Companion Agency & Private Social Club Mini App",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.1",
+    "grammy": "^1.31.1",
+    "multer": "^1.4.5-lts.1",
+    "pg": "^8.13.1"
+  }
+}
