@@ -1,0 +1,86 @@
+:root {
+  /* Core Backgrounds */
+  --bg-primary: #0A0A0F;
+  --bg-elevated: #14141C;
+  --bg-sheet: rgba(18, 18, 26, 0.86);
+
+  /* iOS 26 Liquid Glass Surfaces */
+  --glass-fill: rgba(255, 255, 255, 0.07);
+  --glass-fill-hover: rgba(255, 255, 255, 0.12);
+  --glass-fill-strong: rgba(255, 255, 255, 0.14);
+  --glass-border: rgba(255, 255, 255, 0.16);
+  --glass-highlight: rgba(255, 255, 255, 0.28);
+  --glass-blur: 24px;
+  --glass-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+
+  /* Editorial Accents */
+  --accent-gold: #F5D08A;
+  --accent-gold-soft: rgba(245, 208, 138, 0.16);
+  --accent-rose: #FF3B6B;
+  --accent-rose-soft: rgba(255, 59, 107, 0.18);
+  --accent-indigo: #54516D;
+  --status-available: #34D399;
+  --status-busy: #FBBF24;
+  --status-rest: #94A3B8;
+
+  /* Typography */
+  --text-primary: #F4F1EC;
+  --text-secondary: #A1A1AE;
+  --text-muted: #6E6E7C;
+  --font-interface: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-editorial: "Playfair Display", Georgia, serif;
+
+  /* Radii & Spacing */
+  --radius-card: 24px;
+  --radius-sheet: 32px;
+  --radius-input: 16px;
+  --radius-pill: 999px;
+  --safe-top: env(safe-area-inset-top, 12px);
+  --safe-bottom: env(safe-area-inset-bottom, 16px);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-interface);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
