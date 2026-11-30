@@ -1,22 +1,24 @@
-const express = require('express');
-const fs = require('fs');
 const path = require('path');
+const fs = require('fs');
+const express = require('express');
 const multer = require('multer');
-const { query, withTransaction } = require('../database/db');
-const { mutateMuseBalance } = require('../database/ledger');
-const { requireRole } = require('../middleware/rbac');
+const db = require('../database/db');
 
 const router = express.Router();
 
-const uploadDir = path.join(__dirname, '..', 'public', 'uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
+const runQuery = (text, params) => {
+  if (typeof db.query === 'function') return db.query(text, params);
+  if (db.pool && typeof db.pool.query === 'function') return db.pool.query(text, params);
+  return db.withTransaction((client) => client.query(text, params));
+};
+
+const uploadDir = process.env.UPLOAD_DIR || path.join(__dirname, '..', 'public', 'uploads');
+fs.mkdirSync(uploadDir, { recursive: true });
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadDir),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
+    const ext = path.extname(file.originalname || '').toLowerCase() || '.bin';
     const safeName = `${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`;
     cb(null, safeName);
   }
@@ -24,239 +26,275 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 15 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    const allowed = ['.webm', '.png', '.jpg', '.jpeg', '.webp'];
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (!allowed.includes(ext)) {
-      return cb(new Error('Format file harus .webm, .png, .jpg, atau .webp'));
-    }
-    return cb(null, true);
-  }
+  limits: { fileSize: 15 * 1024 * 1024 }
 });
 
-async function logAudit(actorId, action, targetType, targetId, details = {}) {
-  await query(
-    `INSERT INTO audit_logs (actor_id, action, target_type, target_id, details)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [actorId, action, targetType, String(targetId || ''), JSON.stringify(details)]
+async function getPackageTableName() {
+  const res = await runQuery(
+    `SELECT table_name FROM information_schema.tables
+     WHERE table_schema = 'public' AND table_name IN ('talent_packages', 'packages')
+     LIMIT 1`
   );
+  return res.rows[0]?.table_name || 'talent_packages';
 }
 
-router.use(requireRole('owner'));
+function requireOwner(req, res, next) {
+  if (req.user?.role !== 'owner') {
+    return res.status(403).json({ ok: false, message: 'Akses khusus Owner / Admin.' });
+  }
+  return next();
+}
 
 /**
- * POST /api/owner/upload
- * Upload aset foto muse atau animasi .webm gift ke /public/uploads
+ * POST /api/owner/upload — Bisa dipakai Owner maupun Talent terdaftar untuk unggah avatar/gift
  */
-router.post('/upload', upload.single('file'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ ok: false, message: 'Tidak ada file yang diunggah.' });
+router.post('/upload', upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ ok: false, message: 'File tidak ditemukan.' });
+    }
+
+    const isOwner = req.user?.role === 'owner';
+    if (!isOwner) {
+      const tCheck = await runQuery(
+        'SELECT id FROM talents WHERE telegram_id = $1 LIMIT 1',
+        [String(req.user.telegram_id)]
+      );
+      if (tCheck.rows.length === 0) {
+        return res.status(403).json({ ok: false, message: 'Akses upload ditolak.' });
+      }
+    }
+
+    const publicUrl = `/uploads/${req.file.filename}`;
+    return res.json({ ok: true, url: publicUrl });
+  } catch (err) {
+    console.error('[UPLOAD ERROR]', err.message);
+    return res.status(500).json({ ok: false, message: 'Gagal menyimpan file upload.' });
   }
-  const publicUrl = `/uploads/${req.file.filename}`;
-  return res.json({ ok: true, url: publicUrl });
 });
 
+router.use(requireOwner);
+
 /**
- * POST /api/owner/talents
- * Mendaftarkan talent resmi baru ke katalog
+ * POST /api/owner/talents — Tambah talent baru
  */
 router.post('/talents', async (req, res) => {
   try {
-    const {
-      telegramId,
-      stageName,
-      tagline = '',
-      collection = 'OFF SCRIPT',
-      bio = '',
-      vibeTags = [],
-      languages = ['Indonesian'],
-      typingStyle = 'Casual & Expressive',
-      activeHours = '19.00 - 23.00 WIB',
-      responseMode = 'casual',
-      photos = [],
-      rank = 'Rookie Cast',
-      isFeatured = false,
-      boundaries = {}
-    } = req.body;
+    const stageName = String(req.body.stageName || '').trim();
+    const telegramId = String(req.body.telegramId || '').trim();
+    const telegramUsername = req.body.telegramUsername
+      ? String(req.body.telegramUsername).trim().replace(/^@/, '')
+      : null;
+    const collection = String(req.body.collection || 'NEW WAVE').trim().toUpperCase();
+    const tagline = String(req.body.tagline || '').trim();
+    const bio = String(req.body.bio || '').trim();
+    const startingPriceMuse = Math.max(1, Number(req.body.startingPriceMuse || 50));
+    const avatarUrl = req.body.avatarUrl ? String(req.body.avatarUrl).trim() : null;
+    const vibeTags = Array.isArray(req.body.vibeTags)
+      ? req.body.vibeTags.map((v) => String(v).trim()).filter(Boolean)
+      : [];
 
-    if (!telegramId || !stageName) {
-      return res.status(400).json({ ok: false, message: 'Telegram ID dan Stage Name wajib diisi.' });
+    if (!stageName || !telegramId) {
+      return res.status(400).json({ ok: false, message: 'Stage Name dan Telegram ID wajib diisi.' });
     }
 
-    const result = await withTransaction(async (client) => {
-      await client.query(
-        `INSERT INTO users (telegram_id, first_name, role, is_adult_verified, terms_accepted_at, muse_balance)
-         VALUES ($1, $2, 'talent', TRUE, NOW(), 150)
-         ON CONFLICT (telegram_id) DO UPDATE
-         SET role = CASE WHEN users.role = 'owner' THEN 'owner' ELSE 'talent' END,
-             is_adult_verified = TRUE,
-             updated_at = NOW()`,
-        [String(telegramId).trim(), stageName.trim()]
-      );
+    const inserted = await runQuery(
+      `INSERT INTO talents (
+        telegram_id, telegram_username, stage_name, collection,
+        tagline, bio, vibe_tags, starting_price_muse, avatar_url, status
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'available')
+      RETURNING *`,
+      [
+        telegramId,
+        telegramUsername,
+        stageName,
+        collection,
+        tagline,
+        bio,
+        vibeTags,
+        startingPriceMuse,
+        avatarUrl
+      ]
+    );
 
-      const inserted = await client.query(
-        `INSERT INTO talents (
-          telegram_id, stage_name, tagline, collection, bio, vibe_tags, languages,
-          typing_style, active_hours, response_mode, photos, rank, is_featured, boundaries
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-        RETURNING *`,
-        [
-          String(telegramId).trim(),
-          stageName.trim(),
-          tagline.trim(),
-          collection,
-          bio.trim(),
-          Array.isArray(vibeTags) ? vibeTags : [],
-          Array.isArray(languages) ? languages : ['Indonesian'],
-          typingStyle,
-          activeHours,
-          responseMode,
-          Array.isArray(photos) ? photos : [],
-          rank,
-          Boolean(isFeatured),
-          JSON.stringify(boundaries)
-        ]
-      );
-
-      const talent = inserted.rows[0];
-      await client.query(
-        `INSERT INTO service_packages (talent_id, name, description, duration_minutes, price_muse, is_adult_only)
-         VALUES ($1, 'Casual Companion', 'Obrolan santai dan interaksi sesuai gaya karakter.', 60, 50, FALSE)`,
-        [talent.id]
-      );
-
-      return talent;
-    });
-
-    await logAudit(req.user.telegram_id, 'CREATE_TALENT', 'talent', result.id, { stageName });
-    return res.json({ ok: true, talent: result, message: `${stageName} resmi ditambahkan ke katalog.` });
+    return res.json({ ok: true, talent: inserted.rows[0] });
   } catch (err) {
-    console.error('[OWNER CREATE TALENT]', err.message);
-    return res.status(400).json({ ok: false, message: `Gagal menambah talent: ${err.message}` });
+    console.error('[OWNER ADD TALENT ERROR]', err.message);
+    return res.status(500).json({ ok: false, message: `Gagal menambah talent: ${err.message}` });
   }
 });
 
 /**
- * DELETE /api/owner/talents/:id
- * Menghapus talent dari katalog agensi
+ * PATCH /api/owner/talents/:id — Update status online/busy/offline atau detail talent
  */
-router.delete('/talents/:id', async (req, res) => {
+router.patch('/talents/:id', async (req, res) => {
   try {
-    const talentId = req.params.id;
-    const deleted = await query(
-      'DELETE FROM talents WHERE id = $1 RETURNING id, telegram_id, stage_name',
-      [talentId]
-    );
-
-    if (deleted.rowCount === 0) {
+    const id = Number(req.params.id);
+    const existingRes = await runQuery('SELECT * FROM talents WHERE id = $1 LIMIT 1', [id]);
+    const existing = existingRes.rows[0];
+    if (!existing) {
       return res.status(404).json({ ok: false, message: 'Talent tidak ditemukan.' });
     }
 
-    const row = deleted.rows[0];
-    await query(
-      `UPDATE users SET role = 'client' WHERE telegram_id = $1 AND role = 'talent'`,
-      [row.telegram_id]
+    const allowedStatuses = ['available', 'busy', 'offline'];
+    const nextStatus = req.body.status && allowedStatuses.includes(String(req.body.status).toLowerCase())
+      ? String(req.body.status).toLowerCase()
+      : existing.status;
+
+    const stageName = req.body.stageName !== undefined ? String(req.body.stageName).trim() : existing.stage_name;
+    const collection = req.body.collection !== undefined ? String(req.body.collection).trim().toUpperCase() : existing.collection;
+    const tagline = req.body.tagline !== undefined ? String(req.body.tagline).trim() : existing.tagline;
+    const bio = req.body.bio !== undefined ? String(req.body.bio).trim() : existing.bio;
+    const startingPriceMuse = req.body.startingPriceMuse !== undefined
+      ? Math.max(1, Number(req.body.startingPriceMuse) || existing.starting_price_muse)
+      : existing.starting_price_muse;
+
+    const updated = await runQuery(
+      `UPDATE talents
+       SET status = $1,
+           stage_name = $2,
+           collection = $3,
+           tagline = $4,
+           bio = $5,
+           starting_price_muse = $6,
+           updated_at = NOW()
+       WHERE id = $7
+       RETURNING *`,
+      [nextStatus, stageName, collection, tagline, bio, startingPriceMuse, id]
     );
 
-    await logAudit(req.user.telegram_id, 'DELETE_TALENT', 'talent', row.id, { stageName: row.stage_name });
-    return res.json({ ok: true, message: `Talent ${row.stage_name} telah dihapus dari katalog.` });
+    return res.json({ ok: true, talent: updated.rows[0] });
   } catch (err) {
-    console.error('[OWNER DELETE TALENT]', err.message);
+    console.error('[OWNER PATCH TALENT ERROR]', err.message);
+    return res.status(500).json({ ok: false, message: 'Gagal memperbarui status/data talent.' });
+  }
+});
+
+/**
+ * DELETE /api/owner/talents/:id — Hapus talent
+ */
+router.delete('/talents/:id', async (req, res) => {
+  try {
+    await runQuery('DELETE FROM talents WHERE id = $1', [Number(req.params.id)]);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[OWNER DEL TALENT ERROR]', err.message);
     return res.status(500).json({ ok: false, message: 'Gagal menghapus talent.' });
   }
 });
 
 /**
- * POST /api/owner/packages
- * Menambahkan paket layanan baru pada talent tertentu
+ * POST /api/owner/packages — Tambah paket sesi talent
  */
 router.post('/packages', async (req, res) => {
   try {
-    const { talentId, name, description = '', durationMinutes = 60, priceMuse = 50, isAdultOnly = false } = req.body;
-    const pkg = await query(
-      `INSERT INTO service_packages (talent_id, name, description, duration_minutes, price_muse, is_adult_only)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [talentId, name, description, parseInt(durationMinutes, 10), parseInt(priceMuse, 10), Boolean(isAdultOnly)]
+    const talentId = Number(req.body.talentId);
+    const title = String(req.body.title || '').trim();
+    const durationMinutes = Math.max(5, Number(req.body.durationMinutes || 60));
+    const priceMuse = Math.max(1, Number(req.body.priceMuse || 50));
+
+    if (!talentId || !title) {
+      return res.status(400).json({ ok: false, message: 'Talent dan nama paket wajib diisi.' });
+    }
+
+    const pkgTable = await getPackageTableName();
+    const inserted = await runQuery(
+      `INSERT INTO ${pkgTable} (talent_id, title, duration_minutes, price_muse)
+       VALUES ($1, $2, $3, $4)
+       RETURNING *`,
+      [talentId, title, durationMinutes, priceMuse]
     );
 
-    await logAudit(req.user.telegram_id, 'CREATE_PACKAGE', 'package', pkg.rows[0].id, { talentId, name, priceMuse });
-    return res.json({ ok: true, package: pkg.rows[0] });
+    return res.json({ ok: true, package: inserted.rows[0] });
   } catch (err) {
-    return res.status(400).json({ ok: false, message: 'Gagal menambah paket layanan.' });
+    console.error('[OWNER ADD PKG ERROR]', err.message);
+    return res.status(500).json({ ok: false, message: 'Gagal menambah paket sesi.' });
   }
 });
 
 /**
- * POST /api/owner/gifts
- * Menambahkan custom .webm gift baru ke katalog agensi
+ * POST /api/owner/gifts — Tambah gift animasi .webm
  */
 router.post('/gifts', async (req, res) => {
   try {
-    const { name, category = 'classic', webmUrl, priceMuse = 50, isFullscreen = false } = req.body;
+    const name = String(req.body.name || '').trim();
+    const priceMuse = Math.max(1, Number(req.body.priceMuse || 25));
+    const webmUrl = String(req.body.webmUrl || '').trim();
+
     if (!name || !webmUrl) {
-      return res.status(400).json({ ok: false, message: 'Nama gift dan URL file .webm wajib diisi.' });
+      return res.status(400).json({ ok: false, message: 'Nama gift dan file .webm wajib diisi.' });
     }
 
-    const gift = await query(
-      `INSERT INTO gifts (name, category, webm_url, price_muse, is_fullscreen)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [name.trim(), category, webmUrl.trim(), parseInt(priceMuse, 10), Boolean(isFullscreen)]
-    );
-
-    await logAudit(req.user.telegram_id, 'CREATE_GIFT', 'gift', gift.rows[0].id, { name, priceMuse });
-    return res.json({ ok: true, gift: gift.rows[0], message: `Gift ${name} berhasil ditambahkan.` });
-  } catch (err) {
-    return res.status(400).json({ ok: false, message: 'Gagal menambahkan gift.' });
-  }
-});
-
-/**
- * POST /api/owner/promo
- * Membuat kode promo MUSE Credits baru
- */
-router.post('/promo', async (req, res) => {
-  try {
-    const { code, rewardMuse = 50, maxUses = 50 } = req.body;
-    const cleanCode = String(code || '').trim().toUpperCase();
-    if (!cleanCode) return res.status(400).json({ ok: false, message: 'Kode promo wajib diisi.' });
-
-    const promo = await query(
-      `INSERT INTO promo_codes (code, reward_muse, max_uses)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (code) DO UPDATE SET reward_muse = $2, max_uses = $3, is_active = TRUE
+    const inserted = await runQuery(
+      `INSERT INTO gifts (name, price_muse, webm_url, is_active)
+       VALUES ($1, $2, $3, TRUE)
        RETURNING *`,
-      [cleanCode, parseInt(rewardMuse, 10), parseInt(maxUses, 10)]
+      [name, priceMuse, webmUrl]
     );
 
-    await logAudit(req.user.telegram_id, 'UPSERT_PROMO', 'promo', cleanCode, { rewardMuse, maxUses });
-    return res.json({ ok: true, promo: promo.rows[0], message: `Kode promo ${cleanCode} aktif.` });
+    return res.json({ ok: true, gift: inserted.rows[0] });
   } catch (err) {
-    return res.status(400).json({ ok: false, message: 'Gagal membuat kode promo.' });
+    console.error('[OWNER ADD GIFT ERROR]', err.message);
+    return res.status(500).json({ ok: false, message: 'Gagal menyimpan gift.' });
   }
 });
 
 /**
- * POST /api/owner/adjust-balance
- * Penyesuaian saldo MUSE manual oleh Owner dengan catatan audit log
+ * POST /api/owner/promos — Buat kode promo MUSE
  */
-router.post('/adjust-balance', async (req, res) => {
+router.post('/promos', async (req, res) => {
   try {
-    const { targetTelegramId, amount, reason = 'Penyesuaian manual Owner' } = req.body;
-    const result = await withTransaction((client) =>
-      mutateMuseBalance(client, {
-        telegramId: String(targetTelegramId).trim(),
-        amount: parseInt(amount, 10),
-        txType: 'admin_adjust',
-        referenceId: `OWNER-${req.user.telegram_id}`,
-        description: reason
-      })
+    const code = String(req.body.code || '').trim().toUpperCase();
+    const amountMuse = Math.max(1, Number(req.body.amountMuse || 100));
+    const maxUses = Math.max(1, Number(req.body.maxUses || 50));
+
+    if (!code) {
+      return res.status(400).json({ ok: false, message: 'Kode promo wajib diisi.' });
+    }
+
+    const inserted = await runQuery(
+      `INSERT INTO promo_codes (code, amount_muse, max_uses, used_count, is_active)
+       VALUES ($1, $2, $3, 0, TRUE)
+       ON CONFLICT (code) DO UPDATE
+       SET amount_muse = EXCLUDED.amount_muse,
+           max_uses = EXCLUDED.max_uses,
+           is_active = TRUE
+       RETURNING *`,
+      [code, amountMuse, maxUses]
     );
 
-    await logAudit(req.user.telegram_id, 'ADJUST_BALANCE', 'user', targetTelegramId, { amount, reason });
-    return res.json({ ok: true, balance: result.balance });
+    return res.json({ ok: true, promo: inserted.rows[0] });
   } catch (err) {
-    return res.status(400).json({ ok: false, message: `Gagal menyesuaikan saldo: ${err.message}` });
+    console.error('[OWNER ADD PROMO ERROR]', err.message);
+    return res.status(500).json({ ok: false, message: 'Gagal menerbitkan kode promo.' });
+  }
+});
+
+/**
+ * POST /api/owner/moments — Posting Lounge Moment atas nama talent mana pun
+ */
+router.post('/moments', async (req, res) => {
+  try {
+    const talentId = Number(req.body.talentId);
+    const content = String(req.body.content || '').trim();
+    const trackTitle = req.body.trackTitle ? String(req.body.trackTitle).trim() : null;
+
+    if (!talentId || !content) {
+      return res.status(400).json({ ok: false, message: 'Talent dan isi Moment wajib diisi.' });
+    }
+
+    const inserted = await runQuery(
+      `INSERT INTO moments (talent_id, content, track_title)
+       VALUES ($1, $2, $3)
+       RETURNING *`,
+      [talentId, content, trackTitle]
+    );
+
+    return res.json({ ok: true, moment: inserted.rows[0] });
+  } catch (err) {
+    console.error('[OWNER ADD MOMENT ERROR]', err.message);
+    return res.status(500).json({ ok: false, message: 'Gagal mempublikasikan Moment.' });
   }
 });
 
