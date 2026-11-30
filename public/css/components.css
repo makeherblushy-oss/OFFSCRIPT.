@@ -412,7 +412,7 @@
   animation: shimmerSweep 1.5s infinite linear;
 }
 
-/* Audio Equalizer Bars for Lounge Moments */
+/* Audio Equalizer Bars & Reactions for Lounge Moments */
 @keyframes eqBounce {
   0%, 100% { height: 4px; }
   50% { height: 12px; }
