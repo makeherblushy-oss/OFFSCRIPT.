@@ -26,90 +26,176 @@ function createBot() {
   const bot = new Bot(env.BOT_TOKEN);
   setBotInstance(bot);
 
-  const openAppKeyboard = (label = null) => {
+  const openAppKeyboard = (label = null, extraButtons = true) => {
     const kb = new InlineKeyboard();
     if (env.WEBAPP_URL) {
-      kb.webApp(label || `✦ Buka ${env.AGENCY_NAME}`, env.WEBAPP_URL);
+      kb.webApp(label || `✦ Enter ${env.AGENCY_NAME}`, env.WEBAPP_URL).row();
+    }
+    if (extraButtons) {
+      kb.text('📖 Panduan Member', 'menu:guide')
+        .text('🎭 Daftar Cast', 'menu:apply')
+        .row()
+        .text('📜 House Rules', 'menu:rules')
+        .text('💎 Cek Wallet', 'menu:wallet');
     }
     return kb;
   };
 
+  function getWelcomeMessage(firstName) {
+    return [
+      `<b>${escapeHtml(env.AGENCY_NAME)}</b> — <i>Private Companion & Roleplay Club</i>`,
+      `Selamat datang, <b>${firstName}</b>.`,
+      ``,
+      `Ruang kurasi interaksi fiktif yang hangat, privat, dan terstruktur dengan kontrak sesi transparan.`,
+      ``,
+      `<b>Keanggotaan Anda mencakup:</b>`,
+      `• <b>Curated Cast & Chemistry Finder</b> — Temukan companion sesuai mood & gaya bicara`,
+      `• <b>${env.WELCOME_BONUS_MUSE} ${env.CURRENCY_SYMBOL} Welcome Bonus</b> & klaim check-in harian`,
+      `• <b>Escrow Protection</b> — Saldo aman hingga sesi dikonfirmasi`,
+      ``,
+      `Pilih menu di bawah untuk memulai.`
+    ].join('\n');
+  }
+
+  function getGuideMessage() {
+    return [
+      `<b>PANDUAN MEMBER — STEP BY STEP</b>`,
+      `<i>Cara kerja reservasi sesi di ${escapeHtml(env.AGENCY_NAME)}:</i>`,
+      ``,
+      `<b>1. Masuk & Aktivasi Saldo</b>`,
+      `Buka Mini App dan setujui <i>House Rules</i>. Saldo awal <b>${env.WELCOME_BONUS_MUSE} ${env.CURRENCY_SYMBOL}</b> otomatis aktif di dompet Anda.`,
+      ``,
+      `<b>2. Pilih Companion (Cast)</b>`,
+      `Jelajahi katalog <b>Discover</b> atau gunakan <b>Chemistry Finder</b> untuk mencocokkan vibe, bahasa, dan gaya komunikasi.`,
+      ``,
+      `<b>3. Ajukan Reservasi Sesi</b>`,
+      `Pilih paket durasi pada profil Cast, isi catatan sapaan awal, lalu kirim permintaan. Saldo akan ditahan sementara di <b>Escrow</b>.`,
+      ``,
+      `<b>4. Konfirmasi & Mulai Sesi</b>`,
+      `Cast memiliki waktu <b>${env.REQUEST_TIMEOUT_MINUTES} menit</b> untuk menerima order. Jika ditolak atau kedaluwarsa, saldo kembali 100% secara otomatis.`,
+      ``,
+      `<b>5. Selesaikan & Apresiasi</b>`,
+      `Setelah durasi selesai, akhiri kontrak di tab <b>Sessions</b> atau kirim <i>Animated Gift</i> sebagai apresiasi.`
+    ].join('\n');
+  }
+
+  function getApplyMessage() {
+    return [
+      `<b>AUDISI & PENDAFTARAN CAST — ${escapeHtml(env.AGENCY_NAME)}</b>`,
+      `<i>Bergabunglah sebagai talent terkurasi dan kelola jadwal serta paket sesi Anda secara mandiri.</i>`,
+      ``,
+      `<b>Syarat Utama:</b>`,
+      `• Berusia minimal <b>18 tahun</b> & memahami etika roleplay konsensual`,
+      `• Memiliki karakter orisinal, konsisten, dan komunikatif`,
+      `• Komitmen menjaga batas privasi (<i>boundaries</i>) dan ketepatan waktu sesi`,
+      ``,
+      `<b>Format Pendaftaran (Salin & Kirim ke Concierge / Owner):</b>`,
+      `<pre>FORM PENDAFTARAN CAST — OFFSCRIPT.`,
+      `• Telegram ID   : (cek via @userinfobot)`,
+      `• Username      : @username`,
+      `• Stage Name    : `,
+      `• Koleksi       : NEW WAVE / THE ICONS / WEST END / IT GIRLS`,
+      `• Tagline       : (1 kalimat karakter Anda)`,
+      `• Vibe Tags     : (contoh: Gentleman, Witty, Warm)`,
+      `• Gaya Typing   : Semi-Lit / Casual & Banter / Literate`,
+      `• Jam Aktif     : (contoh: 19.00 - 23.00 WIB)</pre>`,
+      ``,
+      `Tim kurasi akan meninjau profil Anda dan mengaktifkan akses <b>Talent Studio</b>.`
+    ].join('\n');
+  }
+
+  function getRulesMessage() {
+    return [
+      `<b>HOUSE RULES (${ACTIVE_RULES_VERSION}) — ${escapeHtml(env.AGENCY_NAME)}</b>`,
+      ``,
+      `<b>1. Fictional & Consensual</b>`,
+      `Seluruh interaksi berlangsung dalam batas roleplay fiktif atas persetujuan bersama.`,
+      ``,
+      `<b>2. Time-Bound Session</b>`,
+      `Reservasi adalah kontrak sesi berdurasi terbatas, bukan kepemilikan atas Cast.`,
+      ``,
+      `<b>3. Zero Tolerance</b>`,
+      `Dilarang konten NSFW eksplisit, pelecehan, doxing, atau pemaksaan informasi OOC.`,
+      ``,
+      `<b>4. Escrow & Voluntary Gifts</b>`,
+      `Saldo MUSE dilindungi escrow selama reservasi. Animated Gift bersifat sukarela tanpa kewajiban tambahan.`
+    ].join('\n');
+  }
+
   bot.command('start', async (ctx) => {
     const firstName = escapeHtml(ctx.from?.first_name || 'Guest');
-    const welcomeText = [
-      `Selamat datang di <b>${escapeHtml(env.AGENCY_NAME)}</b>, ${firstName}.`,
-      `<i>Good company doesn't follow a script.</i>`,
-      ``,
-      `• Jelajahi katalog talent terkurasi & <b>Chemistry Finder</b>`,
-      `• Klaim <b>${env.WELCOME_BONUS_MUSE} ${env.CURRENCY_SYMBOL}</b> welcome bonus & daily check-in`,
-      `• Kontrak sesi transparan dengan perlindungan boundaries`,
-      ``,
-      `Tekan tombol di bawah untuk memasuki club.`
-    ].join('\n');
-
-    await ctx.reply(welcomeText, {
+    await ctx.reply(getWelcomeMessage(firstName), {
       parse_mode: 'HTML',
       reply_markup: openAppKeyboard()
+    });
+  });
+
+  bot.command(['guide', 'tutorial'], async (ctx) => {
+    await ctx.reply(getGuideMessage(), {
+      parse_mode: 'HTML',
+      reply_markup: openAppKeyboard(`✦ Buka ${env.AGENCY_NAME}`)
+    });
+  });
+
+  bot.command(['apply', 'daftar'], async (ctx) => {
+    await ctx.reply(getApplyMessage(), {
+      parse_mode: 'HTML',
+      reply_markup: openAppKeyboard(`✦ Lihat Katalog Cast`)
     });
   });
 
   bot.command(['club', 'discover', 'gifts', 'studio'], async (ctx) => {
     const cmd = ctx.message?.text?.split(' ')[0]?.replace('/', '') || 'club';
     const labels = {
-      club: `✦ Masuk ke ${env.AGENCY_NAME}`,
+      club: `✦ Enter ${env.AGENCY_NAME}`,
       discover: '✦ Buka Katalog Discover',
-      gifts: '✦ Buka Animated Gift Theater',
+      gifts: '✦ Buka Gift Theater',
       studio: '✦ Buka Backstage Studio'
     };
 
     await ctx.reply(
-      `Akses langsung ke menu <b>${cmd.toUpperCase()}</b> tersedia di dalam Mini App.`,
+      `Akses langsung ke ruang <b>${cmd.toUpperCase()}</b> tersedia di dalam Mini App.`,
       {
         parse_mode: 'HTML',
-        reply_markup: openAppKeyboard(labels[cmd])
+        reply_markup: openAppKeyboard(labels[cmd], false)
       }
     );
   });
 
   bot.command('help', async (ctx) => {
     const helpText = [
-      `<b>The Concierge — Panduan ${escapeHtml(env.AGENCY_NAME)}</b>`,
-      `/club — Masuk ke Mini App`,
-      `/discover — Buka katalog & Chemistry Finder`,
-      `/sessions — Cek tiket & status reservasi aktif`,
-      `/wallet — Cek saldo available & reserved MUSE`,
-      `/checkin — Klaim reward harian ${env.CURRENCY_SYMBOL}`,
-      `/redeem <KODE> — Tukarkan kode promo`,
-      `/gifts — Katalog Animated Gift`,
-      `/studio — Workspace Talent / Owner`,
-      `/availability — Atur status tersedia (khusus Talent)`,
-      `/rules — House Rules versi aktif (${ACTIVE_RULES_VERSION})`,
-      `/privacy — Kebijakan privasi & data`,
-      `/support — Pusat bantuan & pelaporan`
+      `<b>CONCIERGE DIRECTORY — ${escapeHtml(env.AGENCY_NAME)}</b>`,
+      ``,
+      `<b>Navigasi Utama</b>`,
+      `• /start — Beranda & pintu masuk club`,
+      `• /guide — Panduan reservasi step-by-step`,
+      `• /apply — Syarat & format pendaftaran Cast`,
+      `• /rules — House Rules aktif (${ACTIVE_RULES_VERSION})`,
+      ``,
+      `<b>Dompet & Sesi</b>`,
+      `• /wallet — Cek saldo available & escrow`,
+      `• /checkin — Klaim reward harian (+${env.DAILY_CLAIM_MUSE} ${env.CURRENCY_SYMBOL})`,
+      `• /redeem <code>KODE</code> — Tukarkan kode promo`,
+      `• /sessions — 5 tiket reservasi terakhir`,
+      ``,
+      `<b>Khusus Cast</b>`,
+      `• /availability — Ganti status Available / Rest Mode / Away`
     ].join('\n');
 
     await ctx.reply(helpText, { parse_mode: 'HTML', reply_markup: openAppKeyboard() });
   });
 
   bot.command(['rules', 'terms'], async (ctx) => {
-    const text = [
-      `<b>HOUSE RULES (${ACTIVE_RULES_VERSION}) — ${escapeHtml(env.AGENCY_NAME)}</b>`,
-      `1. Seluruh interaksi berlangsung dalam konteks roleplay fiktif & konsensual.`,
-      `2. Booking adalah sesi berdurasi terbatas, bukan kepemilikan atas talent.`,
-      `3. Dilarang NSFW eksplisit, pelecehan, doxing, atau pemaksaan informasi OOC.`,
-      `4. Layanan privat & Animated Gift khusus anggota dewasa (18+).`,
-      `5. Gift bersifat sukarela dan tidak membeli kewajiban khusus.`
-    ].join('\n');
-
-    await ctx.reply(text, { parse_mode: 'HTML', reply_markup: openAppKeyboard() });
+    await ctx.reply(getRulesMessage(), { parse_mode: 'HTML', reply_markup: openAppKeyboard() });
   });
 
   bot.command('privacy', async (ctx) => {
     const text = [
       `<b>KEBIJAKAN PRIVASI — ${escapeHtml(env.AGENCY_NAME)}</b>`,
-      `• Kami hanya menyimpan Telegram ID, alias, preferensi, kontrak sesi, dan ledger internal.`,
-      `• Username talent tidak ditampilkan di katalog publik sebelum reservasi dikonfirmasi.`,
-      `• Anda dapat mengatur visibilitas profil atau mengajukan penghapusan akun melalui dukungan resmi.`
+      ``,
+      `• Kami hanya menyimpan Telegram ID, alias, preferensi sesi, kontrak, dan catatan ledger internal.`,
+      `• Username Cast tetap privat dan hanya dibuka setelah kontrak reservasi dikonfirmasi.`,
+      `• Anda memiliki kendali penuh atas visibilitas profil maupun penghapusan data melalui Concierge.`
     ].join('\n');
 
     await ctx.reply(text, { parse_mode: 'HTML' });
@@ -117,9 +203,60 @@ function createBot() {
 
   bot.command('support', async (ctx) => {
     await ctx.reply(
-      `<b>Pusat Bantuan & Laporan</b>\nUntuk kendala transaksi, sengketa sesi, atau pelanggaran boundaries, gunakan tombol <b>Support / Report</b> di tab <i>Sessions</i> pada Mini App dengan menyertakan kode tiket Anda.`,
-      { parse_mode: 'HTML', reply_markup: openAppKeyboard() }
+      `<b>CONCIERGE SUPPORT & REPORT</b>\n\nUntuk kendala transaksi, sengketa sesi, atau laporan pelanggaran etika, buka tab <b>Sessions</b> di Mini App lalu tekan <b>Report / Support</b> dengan menyertakan kode tiket Anda.`,
+      { parse_mode: 'HTML', reply_markup: openAppKeyboard('✦ Buka Tab Sessions', false) }
     );
+  });
+
+  // Callback menu interaktif
+  bot.callbackQuery(/^menu:(guide|apply|rules|wallet)$/, async (ctx) => {
+    const section = ctx.match[1];
+    await ctx.answerCallbackQuery();
+
+    if (section === 'guide') {
+      return ctx.editMessageText(getGuideMessage(), {
+        parse_mode: 'HTML',
+        reply_markup: openAppKeyboard()
+      });
+    }
+    if (section === 'apply') {
+      return ctx.editMessageText(getApplyMessage(), {
+        parse_mode: 'HTML',
+        reply_markup: openAppKeyboard()
+      });
+    }
+    if (section === 'rules') {
+      return ctx.editMessageText(getRulesMessage(), {
+        parse_mode: 'HTML',
+        reply_markup: openAppKeyboard()
+      });
+    }
+    if (section === 'wallet') {
+      const tgId = String(ctx.from.id);
+      const userRes = await query(
+        'SELECT muse_balance, reserved_balance FROM users WHERE telegram_id = $1',
+        [tgId]
+      );
+      if (userRes.rowCount === 0) {
+        return ctx.editMessageText(
+          'Akun Anda belum diaktivasi. Tekan tombol di bawah untuk masuk ke Mini App.',
+          { parse_mode: 'HTML', reply_markup: openAppKeyboard() }
+        );
+      }
+      const u = userRes.rows[0];
+      const msg = [
+        `<b>WALLET — ${escapeHtml(env.CURRENCY_NAME)}</b>`,
+        ``,
+        `• Available Balance: <b>${u.muse_balance} ${env.CURRENCY_SYMBOL}</b>`,
+        `• Reserved (Escrow): <b>${u.reserved_balance || 0} ${env.CURRENCY_SYMBOL}</b>`,
+        ``,
+        `Gunakan <code>/checkin</code> untuk klaim harian atau buka Mini App untuk riwayat transaksi.`
+      ].join('\n');
+      return ctx.editMessageText(msg, {
+        parse_mode: 'HTML',
+        reply_markup: openAppKeyboard()
+      });
+    }
   });
 
   bot.command('wallet', async (ctx) => {
@@ -138,13 +275,14 @@ function createBot() {
     const u = userRes.rows[0];
     const msg = [
       `<b>WALLET — ${escapeHtml(env.CURRENCY_NAME)}</b>`,
-      `• Available: <b>${u.muse_balance} ${env.CURRENCY_SYMBOL}</b>`,
+      ``,
+      `• Available Balance: <b>${u.muse_balance} ${env.CURRENCY_SYMBOL}</b>`,
       `• Reserved (Escrow): <b>${u.reserved_balance || 0} ${env.CURRENCY_SYMBOL}</b>`,
       ``,
       `Gunakan <code>/checkin</code> untuk klaim harian atau buka aplikasi untuk riwayat lengkap.`
     ].join('\n');
 
-    return ctx.reply(msg, { parse_mode: 'HTML', reply_markup: openAppKeyboard('✦ Buka Wallet') });
+    return ctx.reply(msg, { parse_mode: 'HTML', reply_markup: openAppKeyboard('✦ Buka Wallet', false) });
   });
 
   bot.command('checkin', async (ctx) => {
@@ -218,7 +356,7 @@ function createBot() {
 
     return ctx.reply(`<b>5 Tiket Terakhir Anda:</b>\n\n${lines.join('\n')}`, {
       parse_mode: 'HTML',
-      reply_markup: openAppKeyboard('✦ Lihat Tiket di App')
+      reply_markup: openAppKeyboard('✦ Lihat Tiket di App', false)
     });
   });
 
@@ -230,7 +368,7 @@ function createBot() {
     );
 
     if (talentRes.rowCount === 0) {
-      return ctx.reply('Perintah ini hanya tersedia untuk akun Talent terdaftar.');
+      return ctx.reply('Perintah ini hanya tersedia untuk akun Cast terdaftar.');
     }
 
     const t = talentRes.rows[0];
@@ -258,7 +396,7 @@ function createBot() {
       return ctx.answerCallbackQuery({ text: 'Akses ditolak.', show_alert: true });
     }
 
-    await ctx.answerCallbackQuery({ text: `Status diubah ke ${nextStatus}` });
+    await ctx.answerCallbackQuery({ text: `Status diubah ke ${nextStatus.toUpperCase()}` });
     return ctx.editMessageText(
       `Status <b>${escapeHtml(updated.rows[0].stage_name)}</b> diperbarui menjadi: <b>${nextStatus.toUpperCase()}</b>`,
       { parse_mode: 'HTML' }
