@@ -8,14 +8,9 @@ window.AgencyApp = (() => {
   };
 
   function escapeHtml(str) {
-    const map = {
-      '&': '&',
-      '<': '<',
-      '>': '>',
-      '"': '"',
-      "'": '''
-    };
-    return String(str ?? '').replace(/[&<>"']/g, (ch) => map[ch]);
+    const div = document.createElement('div');
+    div.textContent = String(str ?? '');
+    return div.innerHTML;
   }
 
   function showToast(message) {
