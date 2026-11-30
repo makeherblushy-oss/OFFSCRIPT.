@@ -8,9 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/tokens.css?v=6" />
-  <link rel="stylesheet" href="/css/layout.css?v=6" />
-  <link rel="stylesheet" href="/css/components.css?v=6" />
+  <link rel="stylesheet" href="/css/tokens.css?v=7" />
+  <link rel="stylesheet" href="/css/layout.css?v=7" />
+  <link rel="stylesheet" href="/css/components.css?v=7" />
 </head>
 <body>
   <div class="ambient-bg" aria-hidden="true">
@@ -91,9 +91,15 @@
         </div>
       </div>
 
+      <div id="talentEntryContainer" class="hidden">
+        <button class="btn-owner-banner" id="openTalentPanelBtn" type="button" style="border-color: rgba(52, 211, 153, 0.45); background: linear-gradient(135deg, rgba(52, 211, 153, 0.18), rgba(255, 255, 255, 0.05)); color: #A7F3D0;">
+          ✦ Buka Talent Studio (Atur Status Online, Bio, Paket & Moments)
+        </button>
+      </div>
+
       <div id="ownerEntryContainer" class="hidden">
         <button class="btn-owner-banner" id="openOwnerPanelBtn" type="button">
-          ⚡ Buka Owner Control Studio (CRUD Talent, Gift .webm & Promo)
+          ⚡ Buka Owner Control Studio (CRUD Semua Talent, Gift .webm & Promo)
         </button>
       </div>
 
@@ -141,12 +147,13 @@
       window.__bootErrors.push((e.filename || 'inline').split('/').pop() + ':' + e.lineno + ' -> ' + e.message);
     });
   </script>
-  <script src="/js/api.js?v=6"></script>
-  <script src="/js/app.js?v=6"></script>
-  <script src="/js/discover.js?v=6"></script>
-  <script src="/js/session.js?v=6"></script>
-  <script src="/js/wallet.js?v=6"></script>
-  <script src="/js/ownerPanel.js?v=6"></script>
+  <script src="/js/api.js?v=7"></script>
+  <script src="/js/app.js?v=7"></script>
+  <script src="/js/discover.js?v=7"></script>
+  <script src="/js/session.js?v=7"></script>
+  <script src="/js/wallet.js?v=7"></script>
+  <script src="/js/talentPanel.js?v=7"></script>
+  <script src="/js/ownerPanel.js?v=7"></script>
   <script>
     setTimeout(function () {
       var grid = document.getElementById('talentGrid');
