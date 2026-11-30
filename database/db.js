@@ -31,11 +31,22 @@ const SAFE_ALTER_MIGRATIONS = [
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_daily_claim_date VARCHAR(10)`,
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{"language": "id", "notifications": true, "motion": "auto", "haptic": true, "sound": false, "gift_autoplay": true}'::jsonb`,
 
-  // talents
+  // talents (lengkapi seluruh kolom baru sebelum CREATE INDEX dijalankan)
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS chat_preview JSONB NOT NULL DEFAULT '[]'::jsonb`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS vibe_tags TEXT[] NOT NULL DEFAULT '{}'`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS languages TEXT[] NOT NULL DEFAULT '{"Indonesian"}'`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS typing_style VARCHAR(64) DEFAULT 'Casual & Expressive'`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS active_hours VARCHAR(64) DEFAULT '19.00 - 23.00 WIB'`,
   `ALTER TABLE talents ADD COLUMN IF NOT EXISTS timezone VARCHAR(48) NOT NULL DEFAULT 'Asia/Jakarta'`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS response_mode VARCHAR(24) NOT NULL DEFAULT 'casual'`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS availability VARCHAR(24) NOT NULL DEFAULT 'available'`,
   `ALTER TABLE talents ADD COLUMN IF NOT EXISTS max_concurrent_sessions INTEGER NOT NULL DEFAULT 1`,
   `ALTER TABLE talents ADD COLUMN IF NOT EXISTS vacation_mode BOOLEAN NOT NULL DEFAULT FALSE`,
   `ALTER TABLE talents ADD COLUMN IF NOT EXISTS is_approved BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS boundaries JSONB NOT NULL DEFAULT '{"nsfw": false, "call": false, "voice_note": false, "ooc_disclosure": false, "public_interaction": false}'::jsonb`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS photos TEXT[] NOT NULL DEFAULT '{}'`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS rank VARCHAR(32) NOT NULL DEFAULT 'Rookie Cast'`,
+  `ALTER TABLE talents ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT FALSE`,
 
   // service_packages
   `ALTER TABLE service_packages ADD COLUMN IF NOT EXISTS deliverables TEXT[] NOT NULL DEFAULT '{}'`,
@@ -72,6 +83,17 @@ const SAFE_ALTER_MIGRATIONS = [
   `ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS reason TEXT`
 ];
 
+const POST_MIGRATION_INDEXES = [
+  `CREATE INDEX IF NOT EXISTS idx_talents_availability ON talents(availability) WHERE is_approved = TRUE`,
+  `CREATE INDEX IF NOT EXISTS idx_talents_collection ON talents(collection)`,
+  `CREATE INDEX IF NOT EXISTS idx_contracts_client ON contracts(client_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_contracts_talent ON contracts(talent_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_contracts_status ON contracts(status)`,
+  `CREATE INDEX IF NOT EXISTS idx_contracts_expiry ON contracts(request_expires_at) WHERE status IN ('requested', 'reschedule_proposed')`,
+  `CREATE INDEX IF NOT EXISTS idx_ledger_user ON wallet_ledger(telegram_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_notification_jobs_due ON notification_jobs(next_attempt_at) WHERE status IN ('pending', 'failed')`
+];
+
 async function initDatabase() {
   const schemaPath = path.join(__dirname, 'schema.sql');
   const schemaSql = fs.readFileSync(schemaPath, 'utf8');
@@ -79,10 +101,18 @@ async function initDatabase() {
 
   try {
     await client.query('BEGIN');
+
+    // 1. Buat tabel dasar (CREATE TABLE IF NOT EXISTS)
     await client.query(schemaSql);
 
+    // 2. Tambahkan kolom baru jika tabel sudah ada dari versi lama
     for (const stmt of SAFE_ALTER_MIGRATIONS) {
       await client.query(stmt);
+    }
+
+    // 3. Buat indeks setelah seluruh kolom dipastikan ada
+    for (const idxStmt of POST_MIGRATION_INDEXES) {
+      await client.query(idxStmt);
     }
 
     await client.query('COMMIT');
