@@ -301,12 +301,3 @@ CREATE TABLE IF NOT EXISTS feature_flags (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Indexes untuk performa & worker lookup
-CREATE INDEX IF NOT EXISTS idx_talents_availability ON talents(availability) WHERE is_approved = TRUE;
-CREATE INDEX IF NOT EXISTS idx_talents_collection ON talents(collection);
-CREATE INDEX IF NOT EXISTS idx_contracts_client ON contracts(client_id);
-CREATE INDEX IF NOT EXISTS idx_contracts_talent ON contracts(talent_id);
-CREATE INDEX IF NOT EXISTS idx_contracts_status ON contracts(status);
-CREATE INDEX IF NOT EXISTS idx_contracts_expiry ON contracts(request_expires_at) WHERE status IN ('requested', 'reschedule_proposed');
-CREATE INDEX IF NOT EXISTS idx_ledger_user ON wallet_ledger(telegram_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_notification_jobs_due ON notification_jobs(next_attempt_at) WHERE status IN ('pending', 'failed');
