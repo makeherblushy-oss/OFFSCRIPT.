@@ -9,53 +9,53 @@ window.SessionModule = (() => {
     const b = talent.boundaries || {};
     const pkgName = pkg.name || pkg.title || 'Session Package';
     const boundaryItems = [
-      b.nsfw ? 'NSFW diizinkan sesuai batas' : 'No NSFW / konten seksual',
-      b.call ? 'Call / VN diizinkan' : 'No Call / Voice Note',
-      b.ooc_disclosure ? 'OOC terbuka' : 'No OOC personal disclosure',
-      `Mode respons: ${String(talent.response_mode || 'async').toUpperCase()} (${talent.active_hours || 'Fleksibel'})`
+      b.nsfw ? 'NSFW sesuai batas' : 'Tanpa NSFW',
+      b.call ? 'Call / VN tersedia' : 'Tanpa Call / VN',
+      b.ooc_disclosure ? 'OOC terbuka' : 'Tanpa info pribadi OOC',
+      `Respons ${String(talent.response_mode || 'async').toUpperCase()} (${talent.active_hours || 'Fleksibel'})`
     ];
 
     openSheet(`
       <span class="eyebrow">PRIVATE SESSION AGREEMENT</span>
       <h2 class="editorial-headline" style="font-size:22px;">The Agreement.</h2>
-      <p class="hero-caption">Tinjau dan setujui seluruh poin kontrak sebelum mengunci slot escrow.</p>
+      <p class="hero-caption">Tinjau rincian kontrak sebelum mengunci slot escrow.</p>
 
       <div class="session-ticket" style="margin:12px 0;">
         <div class="ticket-header">
-          <span class="ticket-code">DRAFT TICKET</span>
+          <span class="ticket-code">DRAFT PASS</span>
           <span class="ticket-code">${Number(pkg.price_muse).toLocaleString('id-ID')} ◈</span>
         </div>
         <div style="font-size:12px; display:grid; gap:4px;">
-          <div><strong>Companion:</strong> ${escapeHtml(talent.stage_name)} (${escapeHtml(talent.collection)})</div>
-          <div><strong>Paket:</strong> ${escapeHtml(pkgName)} (${pkg.duration_minutes} menit)</div>
-          <div><strong>Jam Aktif:</strong> ${escapeHtml(talent.active_hours || 'Fleksibel')}</div>
-          <div><strong>Batasan:</strong> ${escapeHtml(boundaryItems.join(' · '))}</div>
+          <div><strong>Companion</strong> · ${escapeHtml(talent.stage_name)} (${escapeHtml(talent.collection)})</div>
+          <div><strong>Paket</strong> · ${escapeHtml(pkgName)} (${pkg.duration_minutes}m)</div>
+          <div><strong>Jam Aktif</strong> · ${escapeHtml(talent.active_hours || 'Fleksibel')}</div>
+          <div><strong>Batasan</strong> · ${escapeHtml(boundaryItems.join(' · '))}</div>
         </div>
       </div>
 
       <div class="form-stack" style="margin-bottom:12px;">
         <input class="glass-input" type="text" id="contractNotesInput" maxlength="250"
-          placeholder="Catatan / preferensi topik singkat (hindari info pribadi)..." />
+          placeholder="Catatan pembuka singkat (hindari info pribadi)..." />
       </div>
 
       <label class="consent-box">
         <input type="checkbox" class="contract-chk" />
-        <span>Saya memahami bahwa sesi ini bersifat fiktif dan terbatas pada konteks roleplay.</span>
+        <span>Sesi ini berlangsung dalam ruang roleplay fiktif.</span>
       </label>
       <label class="consent-box">
         <input type="checkbox" class="contract-chk" />
-        <span>Saya menyetujui durasi, layanan, jam aktif, dan batasan (boundaries) talent.</span>
+        <span>Saya menyetujui durasi, jam aktif, dan batas interaksi Cast.</span>
       </label>
       <label class="consent-box">
         <input type="checkbox" class="contract-chk" />
-        <span>Saya memahami ketentuan escrow, refund otomatis 15 menit jika belum dikonfirmasi, dan pelaporan.</span>
+        <span>Saldo MUSE ditahan di escrow dan otomatis kembali jika belum dikonfirmasi dalam 15 menit.</span>
       </label>
       <label class="consent-box">
         <input type="checkbox" class="contract-chk" />
-        <span>Saya tidak akan menuntut interaksi di luar kesepakatan kontrak ini.</span>
+        <span>Saya tidak akan menuntut interaksi di luar kesepakatan kontrak.</span>
       </label>
 
-      <div class="section-meta" id="consentCounter" style="margin:8px 0 12px;">0/4 Persetujuan Dicentang</div>
+      <div class="section-meta" id="consentCounter" style="margin:8px 0 12px;">0/4 Persetujuan</div>
       <button class="btn-glass-primary btn-full" id="confirmBookingBtn" type="button" disabled>
         Konfirmasi & Escrow ${Number(pkg.price_muse).toLocaleString('id-ID')} ◈
       </button>
@@ -68,14 +68,14 @@ window.SessionModule = (() => {
     checkboxes.forEach((chk) => {
       chk.addEventListener('change', () => {
         const checkedCount = checkboxes.filter((c) => c.checked).length;
-        counterEl.textContent = `${checkedCount}/4 Persetujuan Dicentang`;
+        counterEl.textContent = `${checkedCount}/4 Persetujuan`;
         submitBtn.disabled = checkedCount < 4;
       });
     });
 
     submitBtn.addEventListener('click', async () => {
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Memproses Escrow...';
+      submitBtn.textContent = 'Mengunci Escrow...';
 
       try {
         const clientNotes = document.getElementById('contractNotesInput').value.trim();
@@ -100,7 +100,7 @@ window.SessionModule = (() => {
 
         updateBalanceUI(nextAvail, nextReserved);
         closeSheet();
-        showToast(res.message || 'Permintaan sesi berhasil dikirim!');
+        showToast(res.message || 'Reservasi terkirim.');
         switchTab('sessions');
       } catch (err) {
         showToast(err.message);
@@ -118,7 +118,7 @@ window.SessionModule = (() => {
         const diff = Math.max(0, Math.floor((endsAt - Date.now()) / 1000));
         const mins = String(Math.floor(diff / 60)).padStart(2, '0');
         const secs = String(diff % 60).padStart(2, '0');
-        el.textContent = diff > 0 ? `Sisa Waktu ${mins}:${secs}` : 'Waktu Sesi Habis';
+        el.textContent = diff > 0 ? `Sisa Waktu ${mins}:${secs}` : 'Durasi Selesai';
       });
     };
     updateAll();
@@ -139,7 +139,7 @@ window.SessionModule = (() => {
     if (!filtered.length) {
       container.innerHTML = `<div class="empty-state">${
         sessionFilter === 'active'
-          ? 'Tidak ada sesi aktif atau mendatang. Pilih companion di tab Discover.'
+          ? 'Belum ada sesi aktif. Pilih companion di tab Discover.'
           : 'Belum ada riwayat tiket sesi.'
       }</div>`;
       return;
@@ -168,7 +168,7 @@ window.SessionModule = (() => {
     const isClient = String(b.client_id) === String(state.user?.telegramId);
     const pkgName = b.package_name || b.package_snapshot?.name || 'Session Package';
     const contactHtml = b.unlocked_talent_username
-      ? `<a class="btn-glass-ghost" href="https://t.me/${escapeHtml(b.unlocked_talent_username)}" target="_blank" rel="noopener">💬 PM @${escapeHtml(b.unlocked_talent_username)}</a>`
+      ? `<a class="btn-glass-ghost" href="https://t.me/${escapeHtml(b.unlocked_talent_username)}" target="_blank" rel="noopener">PM @${escapeHtml(b.unlocked_talent_username)}</a>`
       : '';
 
     const actions = [];
@@ -176,19 +176,19 @@ window.SessionModule = (() => {
       actions.push(`<button class="btn-danger-ghost session-act-btn" data-id="${b.id}" data-act="cancel" type="button">Batalkan</button>`);
     }
     if (b.status === 'confirmed') {
-      actions.push(`<button class="btn-glass-primary session-act-btn" data-id="${b.id}" data-act="start" type="button">▶ Mulai Sesi</button>`);
+      actions.push(`<button class="btn-glass-primary session-act-btn" data-id="${b.id}" data-act="start" type="button">Mulai Sesi</button>`);
     }
     if (b.status === 'active') {
-      actions.push(`<button class="btn-glass-ghost session-act-btn" data-id="${b.id}" data-act="pause" type="button">⏸ Pause</button>`);
-      actions.push(`<button class="btn-glass-primary session-act-btn" data-id="${b.id}" data-act="complete" type="button">✓ Selesai</button>`);
+      actions.push(`<button class="btn-glass-ghost session-act-btn" data-id="${b.id}" data-act="pause" type="button">Jeda</button>`);
+      actions.push(`<button class="btn-glass-primary session-act-btn" data-id="${b.id}" data-act="complete" type="button">Selesai</button>`);
       actions.push(`<button class="btn-danger-ghost session-act-btn" data-id="${b.id}" data-act="stop_safety" type="button">STOP</button>`);
     }
     if (b.status === 'paused') {
-      actions.push(`<button class="btn-glass-primary session-act-btn" data-id="${b.id}" data-act="resume" type="button">▶ Lanjutkan</button>`);
+      actions.push(`<button class="btn-glass-primary session-act-btn" data-id="${b.id}" data-act="resume" type="button">Lanjutkan</button>`);
       actions.push(`<button class="btn-danger-ghost session-act-btn" data-id="${b.id}" data-act="stop_safety" type="button">STOP</button>`);
     }
     if (isClient && ['completed', 'settled'].includes(b.status) && !b.review_rating) {
-      actions.push(`<button class="btn-glass-ghost review-open-btn" data-id="${b.id}" data-name="${escapeHtml(b.stage_name)}" type="button">★ Tulis Ulasan</button>`);
+      actions.push(`<button class="btn-glass-ghost review-open-btn" data-id="${b.id}" data-name="${escapeHtml(b.stage_name)}" type="button">★ Ulasan</button>`);
     }
     actions.push(`<button class="btn-glass-ghost report-ticket-btn" data-id="${b.id}" type="button">Report</button>`);
 
@@ -204,9 +204,9 @@ window.SessionModule = (() => {
         </div>
         <div style="margin-bottom:10px;">
           <h3 style="font-family:var(--os-font-display); font-size:18px;">${escapeHtml(b.stage_name)}</h3>
-          <div class="section-meta">${escapeHtml(pkgName)} · <span class="mono-serial">${b.price} ◈</span> · ${b.duration_minutes} menit</div>
+          <div class="section-meta">${escapeHtml(pkgName)} · <span class="mono-serial">${b.price} ◈</span> · ${b.duration_minutes}m</div>
           ${countdownHtml}
-          ${b.review_rating ? `<div class="talent-price-tag" style="margin-top:4px;">Ulasan Anda: ★ ${b.review_rating}/5</div>` : ''}
+          ${b.review_rating ? `<div class="talent-price-tag" style="margin-top:4px;">Ulasan Anda · ★ ${b.review_rating}/5</div>` : ''}
         </div>
         <div class="hero-actions">
           ${contactHtml}
@@ -221,14 +221,14 @@ window.SessionModule = (() => {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.id;
         const action = btn.dataset.act;
-        if (action === 'stop_safety' && !confirm('Aktifkan sinyal darurat STOP untuk menghentikan sesi dan melaporkan ke moderasi?')) {
+        if (action === 'stop_safety' && !confirm('Aktifkan sinyal STOP untuk menghentikan sesi dan meneruskan ke moderasi?')) {
           return;
         }
         btn.disabled = true;
         try {
           const idempotencyKey = window.AgencyAPI.createIdempotencyKey(`session_${action}`);
           await window.AgencyAPI.post(`/api/bookings/${id}/action`, { action }, { idempotencyKey });
-          showToast(`Status tiket diperbarui (${action}).`);
+          showToast(`Tiket diperbarui · ${action.toUpperCase()}`);
 
           const me = await window.AgencyAPI.get('/api/public/me');
           updateBalanceUI(me.user.museBalance, me.user.reservedBalance || 0);
@@ -251,18 +251,18 @@ window.SessionModule = (() => {
 
   function openReviewSheet(contractId, stageName) {
     openSheet(`
-      <span class="eyebrow">VERIFIED SESSION REVIEW</span>
-      <h2 class="section-heading" style="margin-bottom:8px;">Ulasan untuk ${escapeHtml(stageName)}</h2>
-      <p class="hero-caption">Ulasan bersifat opsional. Berikan penilaian yang jujur dan menghormati batas OOC.</p>
+      <span class="eyebrow">VERIFIED REVIEW</span>
+      <h2 class="section-heading" style="margin-bottom:6px;">Ulasan untuk ${escapeHtml(stageName)}</h2>
+      <p class="hero-caption">Penilaian bersifat opsional dan menjaga batas privasi OOC.</p>
       <div class="form-stack">
         <select class="glass-input" id="reviewRatingSelect">
-          <option value="5">★★★★★ (5 — Sangat Memuaskan)</option>
-          <option value="4">★★★★☆ (4 — Baik)</option>
-          <option value="3">★★★☆☆ (3 — Cukup)</option>
-          <option value="2">★★☆☆☆ (2 — Kurang)</option>
-          <option value="1">★☆☆☆☆ (1 — Tidak Sesuai)</option>
+          <option value="5">★★★★★ · Sangat Memuaskan</option>
+          <option value="4">★★★★☆ · Baik</option>
+          <option value="3">★★★☆☆ · Cukup</option>
+          <option value="2">★★☆☆☆ · Kurang</option>
+          <option value="1">★☆☆☆☆ · Tidak Sesuai</option>
         </select>
-        <textarea class="glass-input" id="reviewCommentInput" rows="3" maxlength="300" placeholder="Ceritakan pengalaman sesi Anda (opsional)..."></textarea>
+        <textarea class="glass-input" id="reviewCommentInput" rows="3" maxlength="300" placeholder="Catatan singkat pengalaman sesi (opsional)..."></textarea>
         <button class="btn-glass-primary btn-full" id="submitReviewBtn" type="button">Kirim Ulasan</button>
       </div>
     `);
