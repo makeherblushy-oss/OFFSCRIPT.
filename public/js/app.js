@@ -178,8 +178,8 @@ window.AgencyApp = (() => {
       if (!data.moments || data.moments.length === 0) {
         container.innerHTML = `<div class="empty-state">${
           state.loungeFeed === 'following'
-            ? 'Belum ada Moments dari cast yang Anda ikuti.'
-            : 'Belum ada Moments terbaru dari para talent.'
+            ? 'Belum ada catatan terbaru dari Cast yang Anda ikuti.'
+            : 'Belum ada catatan terbaru di Lounge saat ini.'
         }</div>`;
         return;
       }
@@ -266,14 +266,14 @@ window.AgencyApp = (() => {
 
   function openReportSheet(targetType, targetId) {
     openSheet(`
-      <span class="eyebrow">SAFETY & MODERATION</span>
-      <h2 class="section-heading" style="margin-bottom:8px;">Laporkan Konten / Sesi</h2>
-      <p class="hero-caption">Laporan Anda ditangani secara rahasia oleh tim moderasi ${escapeHtml(state.config.agencyName)}.</p>
+      <span class="eyebrow">CONCIERGE SAFETY & MODERATION</span>
+      <h2 class="section-heading" style="margin-bottom:8px;">Laporkan Konten atau Sesi</h2>
+      <p class="hero-caption">Setiap laporan ditinjau secara rahasia oleh tim moderasi ${escapeHtml(state.config.agencyName)}.</p>
       <div class="form-stack">
         <select id="reportReasonSelect" class="glass-input">
-          <option value="boundary_violation">Pelanggaran Boundaries / OOC</option>
-          <option value="nsfw_harassment">Konten Eksplisit / Pelecehan</option>
-          <option value="no_show_dispute">Kendala Sesi / No-Show</option>
+          <option value="boundary_violation">Pelanggaran Boundaries / Batas OOC</option>
+          <option value="nsfw_harassment">Konten Tidak Pantas / Pelecehan</option>
+          <option value="no_show_dispute">Kendala Sesi / Keterlambatan</option>
           <option value="spam_impersonation">Spam / Penyamaran Identitas</option>
         </select>
         <textarea id="reportDetailsInput" class="glass-input" rows="3" placeholder="Jelaskan kronologi singkat (opsional)..." maxlength="800"></textarea>
@@ -299,16 +299,82 @@ window.AgencyApp = (() => {
     });
   }
 
+  function openGuideSheet() {
+    openSheet(`
+      <span class="eyebrow">MEMBER CONCIERGE GUIDE</span>
+      <h2 class="section-heading" style="margin-bottom:8px;">Panduan Reservasi Step-by-Step</h2>
+      <p class="hero-caption">Alur lengkap menikmati sesi interaksi terkurasi di ${escapeHtml(state.config.agencyName)}.</p>
+      <div class="form-stack" style="font-size:13px; color:var(--os-muted); line-height:1.55;">
+        <div class="consent-box" style="display:block;">
+          <strong style="color:var(--os-text);">1. Aktivasi Membership & Saldo</strong><br />
+          Saldo awal MUSE otomatis aktif saat masuk. Anda dapat menambah saldo melalui tombol <em>Daily Check-in</em> harian atau menukarkan kode promo di tab <em>You</em>.
+        </div>
+        <div class="consent-box" style="display:block;">
+          <strong style="color:var(--os-text);">2. Eksplorasi Katalog atau Chemistry Finder</strong><br />
+          Pilih Cast di tab <em>Discover</em> atau gunakan <em>Chemistry Finder</em> untuk mencocokkan gaya bicara, bahasa, dan suasana interaksi yang Anda inginkan.
+        </div>
+        <div class="consent-box" style="display:block;">
+          <strong style="color:var(--os-text);">3. Ajukan Reservasi & Perlindungan Escrow</strong><br />
+          Pilih paket durasi pada profil Cast, tulis catatan pembuka singkat, lalu kirim permintaan. Saldo MUSE ditahan sementara di <strong>Escrow</strong> sampai Cast menerima order.
+        </div>
+        <div class="consent-box" style="display:block;">
+          <strong style="color:var(--os-text);">4. Konfirmasi & Tiket Sesi</strong><br />
+          Setelah dikonfirmasi, tiket sesi aktif di tab <em>Sessions</em> dan tautan chat langsung terbuka. Jika ditolak atau kedaluwarsa, saldo kembali 100% secara otomatis.
+        </div>
+        <div class="consent-box" style="display:block;">
+          <strong style="color:var(--os-text);">5. Penyelesaian & Apresiasi</strong><br />
+          Akhiri sesi di tab <em>Sessions</em> setelah waktu selesai. Anda juga dapat mengirim <em>Animated Gift</em> sebagai bentuk apresiasi sukarela.
+        </div>
+      </div>
+    `);
+  }
+
+  function openApplySheet() {
+    const tgId = state.user?.telegramId || '(cek di @userinfobot)';
+    const tgUser = state.user?.username ? `@${state.user.username}` : '@username';
+    const templateText = [
+      `FORM PENDAFTARAN CAST — ${state.config.agencyName}`,
+      `• Telegram ID   : ${tgId}`,
+      `• Username      : ${tgUser}`,
+      `• Stage Name    : `,
+      `• Koleksi       : NEW WAVE / THE ICONS / WEST END / IT GIRLS`,
+      `• Tagline       : (1 kalimat khas karakter Anda)`,
+      `• Vibe Tags     : (contoh: Gentleman, Witty, Warm)`,
+      `• Gaya Typing   : Semi-Lit / Casual & Banter / Literate`,
+      `• Jam Aktif     : (contoh: 19.00 - 23.00 WIB)`
+    ].join('\n');
+
+    openSheet(`
+      <span class="eyebrow">CAST AUDITION & ONBOARDING</span>
+      <h2 class="section-heading" style="margin-bottom:8px;">Pendaftaran Cast ${escapeHtml(state.config.agencyName)}</h2>
+      <p class="hero-caption">Bergabunglah sebagai Cast terkurasi dan kelola jadwal, paket durasi, serta profil karakter Anda secara mandiri melalui Talent Studio.</p>
+      <div class="form-stack" style="font-size:13px; color:var(--os-muted);">
+        <p>• <strong>Kriteria:</strong> Berusia 18+ tahun, memiliki persona orisinal yang konsisten, komunikatif, serta menghormati <em>boundaries</em> & ketepatan jadwal.</p>
+        <pre id="castApplyTemplate" style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:12px; font-family:'IBM Plex Mono',monospace; font-size:11.5px; color:var(--os-text); white-space:pre-wrap; overflow-x:auto;">${escapeHtml(templateText)}</pre>
+        <button class="btn-glass-primary btn-full" id="copyApplyTemplateBtn" type="button">📋 Salin Format Pendaftaran</button>
+      </div>
+    `);
+
+    document.getElementById('copyApplyTemplateBtn')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(templateText);
+        showToast('Format pendaftaran berhasil disalin. Silakan kirim ke Concierge / Owner.');
+      } catch {
+        showToast('Silakan salin teks formulir di atas secara manual.');
+      }
+    });
+  }
+
   function openRulesSheet() {
     openSheet(`
       <span class="eyebrow">HOUSE RULES (${escapeHtml(state.config.activeRulesVersion)})</span>
       <h2 class="section-heading" style="margin-bottom:10px;">Etika & Perlindungan Club</h2>
-      <div class="form-stack" style="font-size:13px; color:var(--os-muted);">
-        <p>• <strong>Fictional & Consensual:</strong> Seluruh interaksi berlangsung dalam batas roleplay fiktif.</p>
-        <p>• <strong>Time-Bound Session:</strong> Reservasi adalah sesi berdurasi terbatas, bukan kepemilikan atas talent.</p>
-        <p>• <strong>Zero Tolerance:</strong> Dilarang NSFW eksplisit, pelecehan, doxing, atau pemaksaan kontak OOC.</p>
-        <p>• <strong>Escrow Protection:</strong> Saldo MUSE ditahan di escrow saat reservasi diajukan dan otomatis kembali jika ditolak/kedaluwarsa.</p>
-        <p>• <strong>Voluntary Gifts:</strong> Animated Gift bersifat apresiasi sukarela tanpa kewajiban tambahan.</p>
+      <div class="form-stack" style="font-size:13px; color:var(--os-muted); line-height:1.55;">
+        <p>• <strong>Fictional & Consensual:</strong> Seluruh interaksi berlangsung dalam konteks roleplay fiktif atas persetujuan bersama.</p>
+        <p>• <strong>Time-Bound Session:</strong> Reservasi adalah kontrak sesi berdurasi terbatas, bukan kepemilikan atas Cast.</p>
+        <p>• <strong>Zero Tolerance:</strong> Dilarang konten eksplisit (NSFW), pelecehan, doxing, atau pemaksaan kontak di luar karakter (OOC).</p>
+        <p>• <strong>Escrow Protection:</strong> Saldo MUSE ditahan aman di escrow selama proses reservasi dan otomatis kembali jika order ditolak atau kedaluwarsa.</p>
+        <p>• <strong>Voluntary Gifts:</strong> Animated Gift merupakan bentuk apresiasi sukarela dan tidak mengikat kewajiban tambahan.</p>
       </div>
     `);
   }
@@ -318,15 +384,15 @@ window.AgencyApp = (() => {
       <span class="eyebrow">HOUSE RULES (${escapeHtml(state.config.activeRulesVersion)})</span>
       <h2 class="section-heading" style="margin-bottom:8px;">Selamat datang di ${escapeHtml(state.config.agencyName)}</h2>
       <p class="hero-caption">
-        Seluruh layanan agensi berlangsung dalam konteks roleplay fiktif. Booking adalah layanan terbatas waktu, bukan kepemilikan atas talent.
+        Seluruh layanan agensi berlangsung dalam ruang interaksi fiktif yang terkurasi. Reservasi bersifat terbatas waktu dengan perlindungan boundaries bagi kedua belah pihak.
       </p>
       <label class="consent-box">
         <input type="checkbox" id="chkTerms" />
-        <span>Saya menyetujui <strong>House Rules</strong> (tanpa NSFW, doxing, pelecehan, atau pemaksaan OOC).</span>
+        <span>Saya menyetujui <strong>House Rules</strong> (tanpa NSFW, doxing, pelecehan, atau pemaksaan informasi OOC).</span>
       </label>
       <label class="consent-box">
         <input type="checkbox" id="chkAdult" />
-        <span>Saya menyatakan berusia <strong>18 tahun ke atas</strong> (diperlukan untuk akses layanan privat & pengiriman gift).</span>
+        <span>Saya menyatakan berusia <strong>18 tahun ke atas</strong> (diperlukan untuk akses sesi privat & apresiasi gift).</span>
       </label>
       <button class="btn-glass-primary btn-full" id="submitConsentBtn" type="button" style="margin-top:12px;">
         Masuk ke Club
@@ -407,6 +473,8 @@ window.AgencyApp = (() => {
     });
 
     document.getElementById('headerWalletBtn')?.addEventListener('click', () => switchTab('you'));
+    document.getElementById('openGuideBtn')?.addEventListener('click', openGuideSheet);
+    document.getElementById('openApplyBtn')?.addEventListener('click', openApplySheet);
     document.getElementById('openRulesBtn')?.addEventListener('click', openRulesSheet);
     document.getElementById('closeGiftOverlayBtn')?.addEventListener('click', closeGiftOverlay);
 
@@ -490,6 +558,8 @@ window.AgencyApp = (() => {
     updateBalanceUI,
     switchTab,
     loadMoments,
-    openReportSheet
+    openReportSheet,
+    openGuideSheet,
+    openApplySheet
   };
 })();
