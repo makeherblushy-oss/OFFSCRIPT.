@@ -80,7 +80,7 @@ async function handleDailyClaim(req, res) {
       reservedBalance: result.reservedBalance,
       added: env.DAILY_CLAIM_MUSE,
       canClaimDaily: false,
-      message: `Berhasil klaim +${env.DAILY_CLAIM_MUSE} ${env.CURRENCY_SYMBOL}!`
+      message: `Check-in harian diklaim · +${env.DAILY_CLAIM_MUSE} ${env.CURRENCY_SYMBOL}`
     });
   } catch (err) {
     if (err.message === 'DAILY_ALREADY_CLAIMED') {
@@ -89,11 +89,11 @@ async function handleDailyClaim(req, res) {
         res,
         429,
         'DAILY_ALREADY_CLAIMED',
-        'Reward check-in hari ini sudah diklaim. Kembali lagi besok.'
+        'Check-in harian sudah diklaim. Kembali lagi besok.'
       );
     }
     console.error(`[WALLET DAILY] [${req.requestId}]`, err.message);
-    return sendError(req, res, 400, 'DAILY_CLAIM_FAILED', 'Gagal memproses klaim harian.');
+    return sendError(req, res, 400, 'DAILY_CLAIM_FAILED', 'Gagal memproses check-in harian.');
   }
 }
 
@@ -119,9 +119,9 @@ async function handlePromoRedeem(req, res) {
       EMPTY_CODE: 'Masukkan kode promo terlebih dahulu.',
       PROMO_NOT_FOUND: 'Kode promo tidak ditemukan.',
       PROMO_INACTIVE: 'Kode promo sudah tidak aktif.',
-      PROMO_EXPIRED: 'Masa berlaku kode promo telah habis.',
-      PROMO_QUOTA_EXCEEDED: 'Kuota kode promo sudah terpenuhi.',
-      PROMO_ALREADY_REDEEMED: 'Anda sudah pernah menukarkan kode promo ini.'
+      PROMO_EXPIRED: 'Masa berlaku kode promo telah berakhir.',
+      PROMO_QUOTA_EXCEEDED: 'Kuota klaim kode promo telah terpenuhi.',
+      PROMO_ALREADY_REDEEMED: 'Kode promo ini sudah pernah Anda gunakan.'
     };
     const code = map[err.message] ? err.message : 'PROMO_REDEEM_FAILED';
     const msg = map[err.message] || 'Gagal menukarkan kode promo.';
@@ -147,13 +147,13 @@ router.get('/gifts', requireTermsAccepted, async (req, res) => {
     return res.json({ ok: true, gifts: giftsRes.rows });
   } catch (err) {
     console.error(`[WALLET GIFTS] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'GIFTS_FETCH_FAILED', 'Gagal memuat katalog gift.');
+    return sendError(req, res, 500, 'GIFTS_FETCH_FAILED', 'Gagal memuat koleksi gift.');
   }
 });
 
 /**
  * POST /api/wallet/gifts/send
- * Mengirim Animated Gift ke talent secara atomik dengan idempotency & block check
+ * Mengirim Animated Gift ke Cast secara atomik dengan idempotency & block check
  */
 router.post('/gifts/send', requireEligibleMember, async (req, res) => {
   try {
@@ -242,7 +242,7 @@ router.post('/gifts/send', requireEligibleMember, async (req, res) => {
         balanceType: 'available',
         txType: 'gift_sent',
         referenceId: `GIFT-${gift.id}-T${talent.id}`,
-        description: `Kirim gift ${gift.name} ke ${talent.stage_name}`,
+        description: `Apresiasi ${gift.name} untuk ${talent.stage_name}`,
         idempotencyKey: idempotencyKey ? `${idempotencyKey}:ledger` : null
       });
 
@@ -308,20 +308,21 @@ router.post('/gifts/send', requireEligibleMember, async (req, res) => {
       receiptId: txData.giftTx.id,
       gift: txData.gift,
       talentName: txData.talent.stage_name,
-      message: `Gift ${txData.gift.name} berhasil dikirim ke ${txData.talent.stage_name}!`
+      message: `${txData.gift.name} · Terkirim untuk ${txData.talent.stage_name}`
     });
   } catch (err) {
     const map = {
       GIFT_NOT_FOUND: 'Koleksi gift tidak ditemukan.',
-      TALENT_NOT_FOUND: 'Talent tujuan tidak ditemukan atau sedang tidak aktif.',
-      SELF_GIFT_FORBIDDEN: 'Anda tidak dapat mengirim gift ke profil sendiri.',
+      TALENT_NOT_FOUND: 'Cast tujuan tidak ditemukan atau sedang tidak aktif.',
+      SELF_GIFT_FORBIDDEN: 'Tidak dapat mengirim apresiasi ke profil sendiri.',
       INTERACTION_BLOCKED: 'Interaksi dengan pengguna ini tidak tersedia.',
-      INSUFFICIENT_MUSE: `Saldo ${env.CURRENCY_NAME} tersedia Anda tidak mencukupi.`
+      INSUFFICIENT_MUSE: `Saldo ${env.CURRENCY_NAME} tersedia tidak mencukupi.`
     };
     const code = map[err.message] ? err.message : 'GIFT_SEND_FAILED';
-    const msg = map[err.message] || 'Gagal mengirim gift.';
+    const msg = map[err.message] || 'Gagal mengirim apresiasi.';
     return sendError(req, res, 400, code, msg);
   }
 });
 
 module.exports = router;
+```[cite: 14]
