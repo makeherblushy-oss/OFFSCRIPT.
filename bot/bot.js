@@ -12,6 +12,7 @@ const {
   sendSafeMessage,
   notifyBookingConfirmed
 } = require('./notifier');
+const { sendDatabaseBackup } = require('../utils/telemetryAndBackup');
 
 function escapeHtml(str) {
   return String(str || '')
@@ -178,8 +179,10 @@ function createBot() {
       `• /redeem <code>KODE</code> — Tukarkan kode promo`,
       `• /sessions — 5 tiket reservasi terakhir`,
       ``,
-      `<b>Khusus Cast</b>`,
-      `• /availability — Ganti status Available / Rest Mode / Away`
+      `<b>Khusus Cast & Owner</b>`,
+      `• /availability — Ganti status Available / Rest Mode / Away`,
+      `• /chatid — Cek ID chat / grup log`,
+      `• /backup — Kirim backup database sekarang (Owner)`
     ].join('\n');
 
     await ctx.reply(helpText, { parse_mode: 'HTML', reply_markup: openAppKeyboard() });
@@ -208,7 +211,30 @@ function createBot() {
     );
   });
 
-  // Callback menu interaktif
+  bot.command('chatid', async (ctx) => {
+    await ctx.reply(
+      `Chat ID: <code>${ctx.chat.id}</code>\nType: <b>${ctx.chat.type}</b>`,
+      { parse_mode: 'HTML' }
+    );
+  });
+
+  bot.command('backup', async (ctx) => {
+    if (String(ctx.from.id) !== String(env.OWNER_TELEGRAM_ID)) {
+      return ctx.reply('Perintah ini hanya untuk Owner.');
+    }
+    const waitMsg = await ctx.reply('⏳ Menyiapkan backup seluruh tabel database...');
+    try {
+      const info = await sendDatabaseBackup('MANUAL_OWNER');
+      await ctx.api.deleteMessage(ctx.chat.id, waitMsg.message_id).catch(() => {});
+      return ctx.reply(
+        `✅ Backup selesai: <code>${info.fileName}</code> (${info.tableCount} tabel, ${info.totalRows} baris).`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (err) {
+      return ctx.reply(`❌ Gagal membuat backup: ${err.message}`);
+    }
+  });
+
   bot.callbackQuery(/^menu:(guide|apply|rules|wallet)$/, async (ctx) => {
     const section = ctx.match[1];
     await ctx.answerCallbackQuery();
