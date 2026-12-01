@@ -68,7 +68,7 @@ router.get('/', requireTermsAccepted, async (req, res) => {
 });
 
 /**
- * POST /api/wallet/daily (dan alias /check-in)
+ * POST /api/wallet/daily-claim (dan alias /daily, /check-in)
  * Klaim reward harian MUSE berbasis tanggal kalender klub
  */
 async function handleDailyClaim(req, res) {
@@ -97,8 +97,7 @@ async function handleDailyClaim(req, res) {
   }
 }
 
-router.post('/daily', requireTermsAccepted, handleDailyClaim);
-router.post('/check-in', requireTermsAccepted, handleDailyClaim);
+router.post(['/daily', '/daily-claim', '/check-in'], requireTermsAccepted, handleDailyClaim);
 
 /**
  * POST /api/wallet/promo (dan alias /redeem)
@@ -130,8 +129,7 @@ async function handlePromoRedeem(req, res) {
   }
 }
 
-router.post('/promo', requireTermsAccepted, handlePromoRedeem);
-router.post('/redeem', requireTermsAccepted, handlePromoRedeem);
+router.post(['/promo', '/redeem'], requireTermsAccepted, handlePromoRedeem);
 
 /**
  * GET /api/wallet/gifts
@@ -174,7 +172,6 @@ router.post('/gifts/send', requireEligibleMember, async (req, res) => {
       : null;
 
     const txData = await withTransaction(async (client) => {
-      // Cek replay idempotency jika key dikirim klien
       if (idempotencyKey) {
         const existingTx = await client.query(
           `SELECT gt.*, g.name AS gift_name, g.category, g.webm_url, g.poster_url, g.price_muse, g.is_fullscreen,
@@ -229,7 +226,6 @@ router.post('/gifts/send', requireEligibleMember, async (req, res) => {
         throw new Error('SELF_GIFT_FORBIDDEN');
       }
 
-      // Cek apakah ada blokir antara pengirim dan talent
       const blockRes = await client.query(
         `SELECT 1 FROM blocked_users
          WHERE (blocker_id = $1 AND blocked_id = $2)
@@ -269,7 +265,6 @@ router.post('/gifts/send', requireEligibleMember, async (req, res) => {
         ]
       );
 
-      // Catat ke outbox notifikasi
       await client.query(
         `INSERT INTO notification_jobs (dedupe_key, recipient_telegram_id, event_type, payload)
          VALUES ($1, $2, 'gift_received', $3::jsonb)
