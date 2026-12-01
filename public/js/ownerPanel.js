@@ -67,7 +67,7 @@ window.OwnerPanelModule = (() => {
     }
 
     const existingListHtml = talents.length === 0
-      ? '<div class="empty-state" style="margin-bottom:14px;">Belum ada talent terdaftar. Tambahkan cast pertama di bawah.</div>'
+      ? '<div class="empty-state" style="margin-bottom:14px;">Belum ada Cast terdaftar. Tambahkan profil pertama di bawah.</div>'
       : talents.map((t) => {
           const st = String(t.availability || 'rest').toLowerCase();
           return `
@@ -75,7 +75,7 @@ window.OwnerPanelModule = (() => {
               <div>
                 <strong style="font-size:13px;">${escapeHtml(t.stage_name)}</strong>
                 ${t.is_approved ? '' : '<span class="status-badge" style="margin-left:6px; color:var(--os-warning);">PENDING</span>'}
-                <div class="section-meta">${escapeHtml(t.collection)} · ID: <span class="mono-serial">${escapeHtml(t.telegram_id)}</span></div>
+                <div class="section-meta">${escapeHtml(t.collection)} · ID <span class="mono-serial">${escapeHtml(t.telegram_id)}</span></div>
               </div>
               <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
                 ${!t.is_approved ? `
@@ -87,8 +87,8 @@ window.OwnerPanelModule = (() => {
                   <option value="available" ${st === 'available' ? 'selected' : ''}>● Available</option>
                   <option value="scheduled" ${st === 'scheduled' ? 'selected' : ''}>◐ Scheduled</option>
                   <option value="rest" ${st === 'rest' ? 'selected' : ''}>○ Rest Mode</option>
-                  <option value="suspended" ${st === 'suspended' ? 'selected' : ''}>⛔ Suspended</option>
-                  <option value="archived" ${st === 'archived' ? 'selected' : ''}>🗄 Archived</option>
+                  <option value="suspended" ${st === 'suspended' ? 'selected' : ''}>× Suspended</option>
+                  <option value="archived" ${st === 'archived' ? 'selected' : ''}>— Archived</option>
                 </select>
                 <button type="button" class="btn-danger-ghost btn-del-talent" data-id="${t.id}" style="min-height:34px; padding:5px 10px; font-size:11px;">
                   Hapus
@@ -101,10 +101,10 @@ window.OwnerPanelModule = (() => {
     renderStudioShell(`
       <div style="margin-bottom:16px;">${existingListHtml}</div>
 
-      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Tambah Talent Baru</h3>
+      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Daftarkan Cast Baru</h3>
       <form id="createTalentForm" class="form-stack" style="margin-bottom:18px;">
         <input type="text" id="tStageName" class="glass-input" placeholder="Stage Name (contoh: Ken Parker)" required />
-        <input type="text" id="tTelegramId" class="glass-input" placeholder="Telegram ID Talent (angka, misal: 7923120047)" required />
+        <input type="text" id="tTelegramId" class="glass-input" placeholder="Telegram ID Cast (angka, misal: 7923120047)" required />
         <input type="text" id="tUsername" class="glass-input" placeholder="Username Telegram tanpa @ (opsional)" />
         <select id="tCollection" class="glass-input">
           <option value="NEW WAVE">NEW WAVE</option>
@@ -114,17 +114,17 @@ window.OwnerPanelModule = (() => {
           <option value="OFF SCRIPT">OFF SCRIPT</option>
         </select>
         <input type="text" id="tTagline" class="glass-input" placeholder="Tagline singkat karakter..." required />
-        <textarea id="tBio" class="glass-input" rows="2" placeholder="Deskripsi karakter, gaya ketik & boundaries..."></textarea>
+        <textarea id="tBio" class="glass-input" rows="2" placeholder="Deskripsi karakter, gaya ketik & batasan..."></textarea>
         <input type="text" id="tVibes" class="glass-input" placeholder="Vibe tags pisahkan koma (contoh: slow-burn, humor, late-night)" />
-        <label class="section-meta">Foto Avatar Talent (JPG/PNG/WEBP):</label>
+        <label class="section-meta">Foto Avatar Cast (JPG/PNG/WEBP)</label>
         <input type="file" id="tAvatarFile" accept="image/*" class="glass-input" />
-        <button type="submit" class="btn-glass-primary btn-full" id="saveTalentBtn">Simpan Talent ke Katalog</button>
+        <button type="submit" class="btn-glass-primary btn-full" id="saveTalentBtn">Simpan Cast ke Katalog</button>
       </form>
 
-      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Tambah Paket Sesi Talent</h3>
+      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Tambah Paket Sesi</h3>
       <form id="createPackageForm" class="form-stack">
         <select id="pkgTalentId" class="glass-input" required>
-          <option value="">-- Pilih Talent --</option>
+          <option value="">Pilih Cast</option>
           ${talents.map((t) => `<option value="${t.id}">${escapeHtml(t.stage_name)}</option>`).join('')}
         </select>
         <input type="text" id="pkgTitle" class="glass-input" placeholder="Nama Paket (contoh: Midnight Drive · 45 Menit)" required />
@@ -141,7 +141,7 @@ window.OwnerPanelModule = (() => {
             isApproved: true,
             availability: 'available'
           });
-          showToast('Talent disetujui & tampil di katalog!');
+          showToast('Cast disetujui dan tampil di katalog.');
           renderTalentsSection();
           window.DiscoverModule?.loadTalents();
         } catch (err) {
@@ -156,7 +156,7 @@ window.OwnerPanelModule = (() => {
           await window.AgencyAPI.patch(`/api/owner/talents/${sel.dataset.id}`, {
             availability: sel.value
           });
-          showToast(`Status talent diubah ke ${sel.value.toUpperCase()}.`);
+          showToast(`Status diubah ke ${sel.value.toUpperCase()}.`);
           window.DiscoverModule?.loadTalents();
         } catch (err) {
           showToast(err.message);
@@ -166,10 +166,10 @@ window.OwnerPanelModule = (() => {
 
     document.querySelectorAll('.btn-del-talent').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        if (!confirm('Hapus / arsipkan talent ini dari katalog?')) return;
+        if (!confirm('Arsipkan atau hapus Cast ini dari katalog?')) return;
         try {
           await window.AgencyAPI.del(`/api/owner/talents/${btn.dataset.id}`);
-          showToast('Talent dihapus dari katalog.');
+          showToast('Cast dihapus dari katalog.');
           renderTalentsSection();
           window.DiscoverModule?.loadTalents();
         } catch (err) {
@@ -209,13 +209,13 @@ window.OwnerPanelModule = (() => {
           avatarUrl
         });
 
-        showToast('Talent berhasil ditambahkan!');
+        showToast('Cast berhasil didaftarkan.');
         renderTalentsSection();
         window.DiscoverModule?.loadTalents();
       } catch (err) {
         showToast(err.message);
         saveBtn.disabled = false;
-        saveBtn.textContent = 'Simpan Talent ke Katalog';
+        saveBtn.textContent = 'Simpan Cast ke Katalog';
       }
     });
 
@@ -229,7 +229,7 @@ window.OwnerPanelModule = (() => {
           priceMuse: Number(document.getElementById('pkgPrice').value || 50),
           isApproved: true
         });
-        showToast('Paket sesi berhasil ditambahkan!');
+        showToast('Paket sesi ditambahkan.');
         e.target.reset();
       } catch (err) {
         showToast(err.message);
@@ -246,7 +246,7 @@ window.OwnerPanelModule = (() => {
     } catch (_) {}
 
     const giftsHtml = gifts.length === 0
-      ? '<div class="empty-state" style="margin-bottom:14px;">Belum ada gift aktif.</div>'
+      ? '<div class="empty-state" style="margin-bottom:14px;">Belum ada koleksi gift aktif.</div>'
       : gifts.map((g) => `
           <div class="package-item">
             <div>
@@ -259,14 +259,14 @@ window.OwnerPanelModule = (() => {
 
     renderStudioShell(`
       <div style="margin-bottom:14px;">${giftsHtml}</div>
-      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Upload Animated Gift (.webm)</h3>
-      <p class="hero-caption">Gunakan video .webm dengan alpha transparency (VP9) agar animasi melayang bersih di layar.</p>
+      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Unggah Koleksi Gift (.webm)</h3>
+      <p class="hero-caption">Gunakan format .webm berlatar transparan (VP9) untuk tampilan Gift Theater.</p>
       <form id="createGiftForm" class="form-stack">
         <input type="text" id="gName" class="glass-input" placeholder="Nama Gift (contoh: Velvet Rose)" required />
         <input type="number" id="gPrice" class="glass-input" placeholder="Harga Gift (MUSE, contoh: 25)" value="25" min="5" required />
-        <label class="section-meta">File Animasi (.webm):</label>
+        <label class="section-meta">Berkas Animasi (.webm)</label>
         <input type="file" id="gWebmFile" accept="video/webm" class="glass-input" required />
-        <button type="submit" class="btn-glass-primary btn-full" id="saveGiftBtn">Upload & Simpan Gift</button>
+        <button type="submit" class="btn-glass-primary btn-full" id="saveGiftBtn">Unggah & Simpan Gift</button>
       </form>
     `);
 
@@ -274,7 +274,7 @@ window.OwnerPanelModule = (() => {
       btn.addEventListener('click', async () => {
         try {
           await window.AgencyAPI.del(`/api/owner/gifts/${btn.dataset.id}`);
-          showToast('Gift dinonaktifkan.');
+          showToast('Koleksi gift dinonaktifkan.');
           renderGiftsSection();
         } catch (err) {
           showToast(err.message);
@@ -286,11 +286,11 @@ window.OwnerPanelModule = (() => {
       e.preventDefault();
       const btn = document.getElementById('saveGiftBtn');
       btn.disabled = true;
-      btn.textContent = 'Mengunggah .webm...';
+      btn.textContent = 'Mengunggah...';
 
       try {
         const file = document.getElementById('gWebmFile').files[0];
-        if (!file) throw new Error('Pilih file .webm terlebih dahulu.');
+        if (!file) throw new Error('Pilih berkas .webm terlebih dahulu.');
         const uploaded = await window.AgencyAPI.uploadFile(file);
 
         await window.AgencyAPI.post('/api/owner/gifts', {
@@ -299,24 +299,24 @@ window.OwnerPanelModule = (() => {
           webmUrl: uploaded.url
         });
 
-        showToast('Gift animasi .webm berhasil ditambahkan!');
+        showToast('Koleksi gift berhasil ditambahkan.');
         renderGiftsSection();
       } catch (err) {
         showToast(err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Upload & Simpan Gift';
+        btn.textContent = 'Unggah & Simpan Gift';
       }
     });
   }
 
   function renderPromosSection() {
     renderStudioShell(`
-      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Buat Kode Promo MUSE</h3>
+      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Terbitkan Kode Promo</h3>
       <form id="createPromoForm" class="form-stack">
         <input type="text" id="pCode" class="glass-input" placeholder="Kode Promo (contoh: GRANDOPENING)" required />
-        <input type="number" id="pAmount" class="glass-input" placeholder="Jumlah Bonus MUSE (contoh: 100)" value="100" min="1" required />
-        <input type="number" id="pMaxUses" class="glass-input" placeholder="Batas Klaim Total (contoh: 50)" value="50" min="1" required />
+        <input type="number" id="pAmount" class="glass-input" placeholder="Nominal Bonus MUSE (contoh: 100)" value="100" min="1" required />
+        <input type="number" id="pMaxUses" class="glass-input" placeholder="Kuota Klaim Maksimal (contoh: 50)" value="50" min="1" required />
         <button type="submit" class="btn-glass-primary btn-full">Terbitkan Kode Promo</button>
       </form>
     `);
@@ -329,7 +329,7 @@ window.OwnerPanelModule = (() => {
           amountMuse: Number(document.getElementById('pAmount').value || 100),
           maxUses: Number(document.getElementById('pMaxUses').value || 50)
         });
-        showToast('Kode promo berhasil diterbitkan!');
+        showToast('Kode promo diterbitkan.');
         e.target.reset();
       } catch (err) {
         showToast(err.message);
@@ -345,14 +345,14 @@ window.OwnerPanelModule = (() => {
     } catch (_) {}
 
     renderStudioShell(`
-      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Posting Lounge Moment</h3>
+      <h3 class="section-heading" style="font-size:16px; margin-bottom:8px;">+ Publikasikan Lounge Moment</h3>
       <form id="createMomentForm" class="form-stack">
         <select id="mTalentId" class="glass-input" required>
-          <option value="">-- Pilih Talent Pengirim --</option>
+          <option value="">Pilih Cast</option>
           ${talents.map((t) => `<option value="${t.id}">${escapeHtml(t.stage_name)}</option>`).join('')}
         </select>
-        <textarea id="mContent" class="glass-input" rows="3" placeholder="Tulis status atau catatan suasana hati talent..." required></textarea>
-        <input type="text" id="mTrackTitle" class="glass-input" placeholder="Judul lagu yang disematkan (opsional, misal: Hindia - Cincin)" />
+        <textarea id="mContent" class="glass-input" rows="3" placeholder="Tulis catatan atau suasana hati untuk Lounge..." required></textarea>
+        <input type="text" id="mTrackTitle" class="glass-input" placeholder="Judul lagu (opsional, misal: Hindia - Cincin)" />
         <button type="submit" class="btn-glass-primary btn-full">Publikasikan ke Lounge</button>
       </form>
     `);
@@ -365,7 +365,7 @@ window.OwnerPanelModule = (() => {
           content: document.getElementById('mContent').value.trim(),
           trackTitle: document.getElementById('mTrackTitle').value.trim() || null
         });
-        showToast('Moment berhasil dipublikasikan ke Lounge!');
+        showToast('Moment dipublikasikan.');
         e.target.reset();
         window.AgencyApp.loadMoments?.();
       } catch (err) {
@@ -381,7 +381,7 @@ window.OwnerPanelModule = (() => {
       const reports = res.reports || [];
 
       if (reports.length === 0) {
-        renderStudioShell('<div class="empty-state">Tidak ada laporan moderasi atau sengketa terbuka saat ini.</div>');
+        renderStudioShell('<div class="empty-state">Tidak ada laporan moderasi aktif saat ini.</div>');
         return;
       }
 
@@ -391,7 +391,7 @@ window.OwnerPanelModule = (() => {
             <strong style="font-size:12.5px;">#${r.id} · ${escapeHtml(r.target_type.toUpperCase())} (${escapeHtml(r.target_id)})</strong>
             <span class="status-badge">${escapeHtml(r.status.toUpperCase())}</span>
           </div>
-          <div class="section-meta">Alasan: ${escapeHtml(r.reason)}</div>
+          <div class="section-meta">Kategori · ${escapeHtml(r.reason)}</div>
           ${r.details ? `<p style="font-size:12px; color:var(--os-text);">${escapeHtml(r.details)}</p>` : ''}
           ${r.status === 'open' ? `
             <div class="hero-actions" style="margin-top:6px;">
@@ -438,7 +438,7 @@ window.OwnerPanelModule = (() => {
           <div class="ledger-row">
             <div>
               <strong style="font-size:12.5px;">${escapeHtml(l.action)}</strong>
-              <div class="section-meta">${escapeHtml(l.target_type || '-')} #${escapeHtml(l.target_id || '-')} · Actor: <span class="mono-serial">${escapeHtml(l.actor_id)}</span></div>
+              <div class="section-meta">${escapeHtml(l.target_type || '-')} #${escapeHtml(l.target_id || '-')} · Actor <span class="mono-serial">${escapeHtml(l.actor_id)}</span></div>
             </div>
             <span class="section-meta">${new Date(l.created_at).toLocaleDateString('id-ID')}</span>
           </div>
