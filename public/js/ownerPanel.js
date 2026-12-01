@@ -2,11 +2,34 @@ window.OwnerPanelModule = (() => {
   const { escapeHtml, showToast, openSheet } = window.AgencyApp;
 
   let activeSection = 'talents';
+  let cachedKpi = null;
+
+  function renderKpiStrip() {
+    if (!cachedKpi) return '';
+    return `
+      <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:14px;">
+        <div class="consent-box" style="display:block; padding:10px; text-align:center;">
+          <div class="section-meta" style="font-size:10px;">MEMBERS</div>
+          <strong class="mono-serial" style="font-size:15px;">${Number(cachedKpi.total_members || 0)}</strong>
+        </div>
+        <div class="consent-box" style="display:block; padding:10px; text-align:center;">
+          <div class="section-meta" style="font-size:10px;">ACTIVE CAST</div>
+          <strong class="mono-serial" style="font-size:15px;">${Number(cachedKpi.active_talents || 0)}</strong>
+        </div>
+        <div class="consent-box" style="display:block; padding:10px; text-align:center;">
+          <div class="section-meta" style="font-size:10px;">SESSIONS</div>
+          <strong class="mono-serial" style="font-size:15px;">${Number(cachedKpi.active_sessions || 0)}</strong>
+        </div>
+      </div>
+    `;
+  }
 
   function renderStudioShell(bodyHtml) {
     openSheet(`
       <span class="eyebrow">OWNER CONTROL STUDIO</span>
       <h2 class="section-heading" style="margin-bottom:10px;">Agency Governance</h2>
+
+      ${renderKpiStrip()}
 
       <div class="collection-pills" id="ownerStudioTabs" style="margin-bottom:14px;">
         <button type="button" class="pill ${activeSection === 'talents' ? 'active' : ''}" data-sec="talents">✦ Cast & Paket</button>
@@ -33,8 +56,12 @@ window.OwnerPanelModule = (() => {
 
     let talents = [];
     try {
-      const res = await window.AgencyAPI.get('/api/owner/talents');
-      talents = res.talents || [];
+      const [tRes, kpiRes] = await Promise.all([
+        window.AgencyAPI.get('/api/owner/talents'),
+        window.AgencyAPI.get('/api/owner/overview').catch(() => null)
+      ]);
+      talents = tRes.talents || [];
+      if (kpiRes?.kpi) cachedKpi = kpiRes.kpi;
     } catch (err) {
       showToast(err.message);
     }
@@ -158,11 +185,11 @@ window.OwnerPanelModule = (() => {
       saveBtn.textContent = 'Menyimpan...';
 
       try {
-        const photos = [];
+        let avatarUrl = null;
         const fileInput = document.getElementById('tAvatarFile');
         if (fileInput?.files?.length > 0) {
           const uploaded = await window.AgencyAPI.uploadFile(fileInput.files[0]);
-          if (uploaded.url) photos.push(uploaded.url);
+          if (uploaded.url) avatarUrl = uploaded.url;
         }
 
         const vibesRaw = document.getElementById('tVibes').value;
@@ -174,14 +201,12 @@ window.OwnerPanelModule = (() => {
         await window.AgencyAPI.post('/api/owner/talents', {
           stageName: document.getElementById('tStageName').value.trim(),
           telegramId: document.getElementById('tTelegramId').value.trim(),
-          username: document.getElementById('tUsername').value.trim().replace(/^@/, ''),
+          telegramUsername: document.getElementById('tUsername').value.trim().replace(/^@/, ''),
           collection: document.getElementById('tCollection').value,
           tagline: document.getElementById('tTagline').value.trim(),
           bio: document.getElementById('tBio').value.trim(),
           vibeTags,
-          photos,
-          isApproved: true,
-          availability: 'available'
+          avatarUrl
         });
 
         showToast('Talent berhasil ditambahkan!');
@@ -413,7 +438,7 @@ window.OwnerPanelModule = (() => {
           <div class="ledger-row">
             <div>
               <strong style="font-size:12.5px;">${escapeHtml(l.action)}</strong>
-              <div class="section-meta">${escapeHtml(l.entity_type)} #${escapeHtml(l.entity_id || '-')} · Actor: <span class="mono-serial">${escapeHtml(l.actor_id)}</span></div>
+              <div class="section-meta">${escapeHtml(l.target_type || '-')} #${escapeHtml(l.target_id || '-')} · Actor: <span class="mono-serial">${escapeHtml(l.actor_id)}</span></div>
             </div>
             <span class="section-meta">${new Date(l.created_at).toLocaleDateString('id-ID')}</span>
           </div>
