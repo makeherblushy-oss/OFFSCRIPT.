@@ -64,8 +64,8 @@ window.DiscoverModule = (() => {
     if (filtered.length === 0) {
       grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">${
         currentCollection === 'SAVED'
-          ? 'Belum ada cast di daftar Saved Cast Anda.'
-          : 'Belum ada cast yang cocok dengan filter ini.'
+          ? 'Belum ada Cast tersimpan.'
+          : 'Tidak ada Cast yang sesuai dengan filter ini.'
       }</div>`;
       return;
     }
@@ -90,7 +90,7 @@ window.DiscoverModule = (() => {
               type="button"
               class="card-bookmark-btn ${isSaved ? 'saved' : ''}"
               data-bookmark-id="${escapeHtml(t.id)}"
-              aria-label="Simpan cast"
+              aria-label="Simpan Cast"
             >
               ${isSaved ? '★' : '☆'}
             </button>
@@ -183,7 +183,7 @@ window.DiscoverModule = (() => {
       const isBookable = !t.vacation_mode && !['rest', 'away', 'offline', 'suspended', 'archived'].includes(st.key);
 
       const packagesHtml = packages.length === 0
-        ? '<div class="empty-state" style="margin-bottom:12px;">Talent ini belum memiliki paket sesi aktif.</div>'
+        ? '<div class="empty-state" style="margin-bottom:12px;">Belum ada paket sesi aktif.</div>'
         : packages.map((pkg) => {
             const pkgName = pkg.name || pkg.title || 'Session Package';
             return `
@@ -210,7 +210,7 @@ window.DiscoverModule = (() => {
         : `
           <div class="section-row"><h3 class="section-heading" style="font-size:15px;">Gift Cabinet</h3></div>
           <div class="vibe-row" style="margin-bottom:12px;">
-            ${cabinet.slice(0, 6).map((g) => `<span class="vibe-chip">🎁 ${escapeHtml(g.gift_name)} · ${escapeHtml(g.sender_name)}</span>`).join('')}
+            ${cabinet.slice(0, 6).map((g) => `<span class="vibe-chip">◈ ${escapeHtml(g.gift_name)} · ${escapeHtml(g.sender_name)}</span>`).join('')}
           </div>
         `;
 
@@ -240,10 +240,10 @@ window.DiscoverModule = (() => {
             <p style="font-size:12px; color:var(--os-muted);">${escapeHtml(t.tagline || '')}</p>
             <div style="display:flex; gap:8px; margin-top:8px;">
               <button type="button" id="sheetFollowBtn" class="pill ${t.is_following ? 'active' : ''}">
-                ${t.is_following ? '✓ Following' : '+ Follow'}
+                ${t.is_following ? 'Following' : 'Follow'}
               </button>
               <button type="button" id="sheetSaveTalentBtn" class="pill ${t.is_saved ? 'active' : ''}">
-                ${t.is_saved ? '★ Saved' : '☆ Save'}
+                ${t.is_saved ? 'Saved' : 'Save'}
               </button>
             </div>
           </div>
@@ -252,7 +252,7 @@ window.DiscoverModule = (() => {
         ${vibes.length ? `<div class="vibe-row" style="margin-bottom:12px;">${vibes.map((v) => `<span class="vibe-chip">${escapeHtml(v)}</span>`).join('')}</div>` : ''}
 
         <p style="font-size:13px; line-height:1.55; color:var(--os-text); margin-bottom:12px; white-space:pre-line;">
-          ${escapeHtml(t.bio || 'Belum ada deskripsi lengkap.')}
+          ${escapeHtml(t.bio || 'Belum ada catatan profil.')}
         </p>
 
         ${t.chat_preview ? `
@@ -272,10 +272,10 @@ window.DiscoverModule = (() => {
 
         <div class="form-stack">
           <button type="button" id="sheetSendGiftBtn" class="btn-glass-ghost btn-full">
-            ◈ Kirim Animated Gift ke ${escapeHtml(t.stage_name)}
+            ◈ Kirim Apresiasi ke ${escapeHtml(t.stage_name)}
           </button>
           <button type="button" id="sheetReportTalentBtn" class="btn-danger-ghost btn-full">
-            Laporkan Profil Ini
+            Laporkan Profil
           </button>
         </div>
       `);
@@ -284,7 +284,7 @@ window.DiscoverModule = (() => {
         try {
           const res = await window.AgencyAPI.post('/api/public/follows', { talentId: t.id });
           e.currentTarget.classList.toggle('active', res.following);
-          e.currentTarget.textContent = res.following ? '✓ Following' : '+ Follow';
+          e.currentTarget.textContent = res.following ? 'Following' : 'Follow';
         } catch (err) {
           showToast(err.message);
         }
@@ -294,7 +294,7 @@ window.DiscoverModule = (() => {
         await toggleBookmark(Number(t.id));
         const savedNow = (state.savedTalentIds || []).map(Number).includes(Number(t.id));
         e.currentTarget.classList.toggle('active', savedNow);
-        e.currentTarget.textContent = savedNow ? '★ Saved' : '☆ Save';
+        e.currentTarget.textContent = savedNow ? 'Saved' : 'Save';
       });
 
       document.getElementById('sheetSendGiftBtn')?.addEventListener('click', () => {
@@ -328,9 +328,9 @@ window.DiscoverModule = (() => {
     const selectedVibes = new Set();
 
     openSheet(`
-      <span class="eyebrow">CHEMISTRY FINDER 2.0</span>
-      <h2 class="section-heading" style="margin-bottom:6px;">Temukan Chemistry yang Pas</h2>
-      <p class="hero-caption">Pilih vibe, gaya komunikasi, dan batas budget untuk rekomendasi yang transparan.</p>
+      <span class="eyebrow">CHEMISTRY FINDER</span>
+      <h2 class="section-heading" style="margin-bottom:6px;">Kurasi Kecocokan</h2>
+      <p class="hero-caption">Pilih suasana, gaya ketik, dan batas budget yang Anda inginkan.</p>
 
       <div class="vibe-row" id="chemVibePicker" style="margin-bottom:12px;">
         ${vibeOptions.map((v) => `<button type="button" class="pill chem-vibe-btn" data-vibe="${v}">${v}</button>`).join('')}
@@ -338,13 +338,13 @@ window.DiscoverModule = (() => {
 
       <div class="form-stack" style="margin-bottom:12px;">
         <select id="chemStyleSelect" class="glass-input">
-          <option value="">Semua Gaya Komunikasi</option>
+          <option value="">Semua Gaya Ketik</option>
           <option value="semi-lit">Semi-Lit / Deskriptif</option>
           <option value="casual">Casual & Banter</option>
           <option value="literate">Literate / Panjang</option>
         </select>
-        <input type="number" id="chemBudgetInput" class="glass-input" min="10" step="10" placeholder="Maksimal budget MUSE (opsional)..." />
-        <button type="button" id="runChemistryBtn" class="btn-glass-primary btn-full">✦ Cari Kecocokan</button>
+        <input type="number" id="chemBudgetInput" class="glass-input" min="10" step="10" placeholder="Batas maksimal MUSE (opsional)" />
+        <button type="button" id="runChemistryBtn" class="btn-glass-primary btn-full">✦ Temukan Cast</button>
       </div>
 
       <div id="chemResultsContainer"></div>
@@ -379,7 +379,7 @@ window.DiscoverModule = (() => {
 
         const recs = res.recommendations || [];
         if (recs.length === 0) {
-          resultsEl.innerHTML = '<div class="empty-state">Tidak ada cast yang memenuhi kriteria tersebut. Coba naikkan budget atau kurangi filter.</div>';
+          resultsEl.innerHTML = '<div class="empty-state">Tidak ada Cast yang cocok dengan filter tersebut.</div>';
           return;
         }
 
@@ -388,7 +388,7 @@ window.DiscoverModule = (() => {
             <div>
               <div style="font-weight:700; font-size:14px;">${escapeHtml(r.stage_name)} <span class="section-meta">· ${escapeHtml(r.collection)}</span></div>
               <div style="font-size:11.5px; color:var(--os-success); margin:3px 0;">
-                ${(r.matchReasons || []).map((reason) => `• ${escapeHtml(reason)}`).join('<br/>')}
+                ${(r.matchReasons || []).map((reason) => escapeHtml(reason)).join(' · ')}
               </div>
               <div class="talent-price-tag">Mulai ${Number(r.starting_price_muse || 0).toLocaleString('id-ID')} ◈</div>
             </div>
