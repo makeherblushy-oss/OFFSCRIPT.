@@ -8,6 +8,11 @@ const { releaseEscrowMuse } = require('./database/ledger');
 const { telegramAuth } = require('./middleware/telegramAuth');
 const { createBot } = require('./bot/bot');
 const { sendSafeMessage } = require('./bot/notifier');
+const {
+  reportErrorToTelegram,
+  installExpressErrorTelemetry,
+  startWeeklyBackupScheduler
+} = require('./utils/telemetryAndBackup');
 
 const publicRoutes = require('./routes/publicRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
@@ -36,6 +41,10 @@ app.use((req, res, next) => {
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+// Pasang interceptor telemetry untuk menangkap seluruh error 404/500 & mengirim detail ke grup Telegram
+installExpressErrorTelemetry(app);
+
 app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), {
   maxAge: '7d'
 }));
@@ -83,13 +92,13 @@ if (loungeRoutes) {
   app.use('/api/lounge', telegramAuth, loungeRoutes);
 }
 
-// 404 Handler khusus endpoint /api/* agar tidak mengembalikan index.html
+// 404 Handler khusus endpoint /api/* agar tidak mengembalikan index.html & tercatat di grup log
 app.use('/api/*', (req, res) => {
   res.status(404).json({
     ok: false,
     error: {
       code: 'ENDPOINT_NOT_FOUND',
-      message: 'Endpoint API tidak ditemukan.'
+      message: `Endpoint API tidak ditemukan: ${req.method} ${req.originalUrl}`
     },
     requestId: req.requestId
   });
@@ -101,15 +110,28 @@ app.get('*', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-// Global Error Handler terstandarisasi
+// Global Error Handler terstandarisasi + kirim stack trace ke grup log
 app.use((err, req, res, _next) => {
-  const statusCode = err.statusCode || 500;
+  const statusCode = err.statusCode || err.status || 500;
   const code = err.code || 'INTERNAL_SERVER_ERROR';
   const message = statusCode >= 500
     ? 'Terjadi gangguan internal pada server. Silakan coba beberapa saat lagi.'
     : (err.message || 'Permintaan tidak valid.');
 
-  console.error(`[API ERROR] [${req.requestId}] ${req.method} ${req.originalUrl}:`, err.message);
+  console.error(`[API ERROR] [${req.requestId}] ${req.method} ${req.originalUrl}:`, err);
+
+  reportErrorToTelegram({
+    source: 'UNCAUGHT_EXPRESS',
+    method: req.method,
+    path: req.originalUrl,
+    statusCode,
+    requestId: req.requestId,
+    userId: req.user?.telegram_id || 'anonymous',
+    userRole: req.user?.role || '-',
+    message: `[${code}] ${err.message || message}`,
+    stack: err.stack,
+    body: req.body
+  });
 
   res.status(statusCode).json({
     ok: false,
@@ -165,7 +187,6 @@ async function processExpiredRequests() {
           });
         }
 
-        // Masukkan ke transactional outbox notification_jobs
         await client.query(
           `INSERT INTO notification_jobs (dedupe_key, recipient_telegram_id, event_type, payload)
            VALUES ($1, $2, 'booking_expired', $3::jsonb)
@@ -195,8 +216,23 @@ async function processExpiredRequests() {
     }
   } catch (err) {
     console.error('[WORKER EXPIRY ERROR]', err.message);
+    reportErrorToTelegram({
+      source: 'WORKER_EXPIRY',
+      message: err.message,
+      stack: err.stack
+    });
   }
 }
+
+process.on('unhandledRejection', (reason) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  console.error('[UNHANDLED REJECTION]', err);
+  reportErrorToTelegram({
+    source: 'PROCESS_UNHANDLED_REJECTION',
+    message: err.message,
+    stack: err.stack
+  });
+});
 
 let expiryInterval = null;
 let httpServer = null;
@@ -214,6 +250,9 @@ async function bootstrap() {
       drop_pending_updates: true,
       onStart: (botInfo) => console.log(`[BOT] Aktif sebagai @${botInfo.username}`)
     });
+
+    // Jalankan scheduler backup database otomatis setiap 7 hari ke Telegram Owner
+    startWeeklyBackupScheduler();
   }
 
   expiryInterval = setInterval(processExpiredRequests, 60 * 1000);
