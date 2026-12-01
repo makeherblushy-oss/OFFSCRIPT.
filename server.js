@@ -20,7 +20,6 @@ const walletRoutes = require('./routes/walletRoutes');
 const talentRoutes = require('./routes/talentRoutes');
 const ownerRoutes = require('./routes/ownerRoutes');
 
-// Optional routes baru (aman dimuat bertahap saat file dibuat)
 let giftRoutes = null;
 let loungeRoutes = null;
 try { giftRoutes = require('./routes/giftRoutes'); } catch (_) {}
@@ -29,7 +28,6 @@ try { loungeRoutes = require('./routes/loungeRoutes'); } catch (_) {}
 const app = express();
 app.disable('x-powered-by');
 
-// Request ID & Security Headers
 app.use((req, res, next) => {
   req.requestId = req.headers['x-request-id'] || crypto.randomUUID();
   res.setHeader('X-Request-Id', req.requestId);
@@ -42,7 +40,6 @@ app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Pasang interceptor telemetry untuk menangkap seluruh error 404/500 & mengirim detail ke grup Telegram
 installExpressErrorTelemetry(app);
 
 app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), {
@@ -58,7 +55,6 @@ app.use(express.static(path.join(__dirname, 'public'), {
   }
 }));
 
-// Health Check Endpoint
 app.get('/health', async (_req, res) => {
   try {
     const dbOk = await checkDbHealth();
@@ -78,7 +74,6 @@ app.get('/health', async (_req, res) => {
   }
 });
 
-// API Routes
 app.use('/api/public', telegramAuth, publicRoutes);
 app.use('/api/bookings', telegramAuth, bookingRoutes);
 app.use('/api/wallet', telegramAuth, walletRoutes);
@@ -92,7 +87,6 @@ if (loungeRoutes) {
   app.use('/api/lounge', telegramAuth, loungeRoutes);
 }
 
-// 404 Handler khusus endpoint /api/* agar tidak mengembalikan index.html & tercatat di grup log
 app.use('/api/*', (req, res) => {
   res.status(404).json({
     ok: false,
@@ -104,13 +98,11 @@ app.use('/api/*', (req, res) => {
   });
 });
 
-// SPA Fallback untuk Telegram Mini App
 app.get('*', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-// Global Error Handler terstandarisasi + kirim stack trace ke grup log
 app.use((err, req, res, _next) => {
   const statusCode = err.statusCode || err.status || 500;
   const code = err.code || 'INTERNAL_SERVER_ERROR';
@@ -140,10 +132,6 @@ app.use((err, req, res, _next) => {
   });
 });
 
-/**
- * Worker persisten untuk memproses permintaan booking yang kedaluwarsa,
- * mengembalikan escrow hold secara atomik, dan mencatat event + outbox notifikasi.
- */
 async function processExpiredRequests() {
   try {
     const refundedItems = await withTransaction(async (client) => {
@@ -208,9 +196,15 @@ async function processExpiredRequests() {
     });
 
     for (const item of refundedItems) {
-      const msg = item.refunded
-        ? `BACK IN YOUR WALLET.\n\nPermintaan reservasi <code>${item.contract_code}</code> telah kedaluwarsa sebelum dikonfirmasi.\n<b>${item.price} ${env.CURRENCY_SYMBOL}</b> telah dikembalikan ke saldo tersedia Anda.`
-        : `RESERVATION EXPIRED.\n\nPermintaan reservasi <code>${item.contract_code}</code> telah kedaluwarsa sebelum dikonfirmasi.`;
+      const refundLine = item.refunded
+        ? `\nSaldo <b>${Number(item.price).toLocaleString('id-ID')} ${env.CURRENCY_SYMBOL}</b> telah kembali utuh ke dompet Anda.`
+        : '';
+
+      const msg = [
+        `<b>RESERVASI KEDALUWARSA</b>  ·  <code>${item.contract_code}</code>`,
+        ``,
+        `Batas waktu konfirmasi telah berakhir sebelum sesi dimulai.${refundLine}`
+      ].join('\n');
 
       await sendSafeMessage(item.client_id, msg);
     }
@@ -241,7 +235,6 @@ let telegramBot = null;
 async function bootstrap() {
   await initDatabase();
 
-  // Rekonsiliasi hold yang kedaluwarsa segera saat server menyala
   await processExpiredRequests();
 
   telegramBot = createBot();
@@ -251,7 +244,6 @@ async function bootstrap() {
       onStart: (botInfo) => console.log(`[BOT] Aktif sebagai @${botInfo.username}`)
     });
 
-    // Jalankan scheduler backup database otomatis setiap 7 hari ke Telegram Owner
     startWeeklyBackupScheduler();
   }
 
