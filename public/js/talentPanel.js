@@ -5,9 +5,18 @@ window.TalentPanelModule = (() => {
 
   function renderShell(talent, bodyHtml, pendingCount = 0) {
     const status = String(talent?.availability || talent?.status || 'rest').toLowerCase();
+    const statusLabelMap = {
+      available: '● AVAILABLE',
+      scheduled: '◐ SCHEDULED',
+      rest: '○ REST MODE',
+      away: '◌ AWAY'
+    };
 
     openSheet(`
-      <span class="eyebrow">TALENT SELF-SERVICE STUDIO</span>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span class="eyebrow">TALENT SELF-SERVICE STUDIO</span>
+        <span class="status-badge">${statusLabelMap[status] || status.toUpperCase()}</span>
+      </div>
       <h2 class="section-heading" style="margin-bottom:4px;">${escapeHtml(talent?.stage_name || 'Talent Studio')}</h2>
       <p class="hero-caption" style="margin-bottom:12px;">Kelola reservasi masuk, status ketersediaan, profil karakter, paket sesi & Lounge Moments.</p>
 
@@ -36,10 +45,11 @@ window.TalentPanelModule = (() => {
           const res = await window.AgencyAPI.patch('/api/talent/profile', {
             availability: nextAvail
           });
+          const updatedAvail = res.talent?.availability || nextAvail;
           if (window.AgencyApp.state.talentProfile) {
-            window.AgencyApp.state.talentProfile.availability = res.talent?.availability || nextAvail;
+            window.AgencyApp.state.talentProfile.availability = updatedAvail;
           }
-          showToast(`Status diubah ke ${nextAvail.toUpperCase()}`);
+          showToast(`Status diubah ke ${updatedAvail.toUpperCase()}`);
           window.DiscoverModule?.loadTalents();
           openTalentStudio();
         } catch (err) {
