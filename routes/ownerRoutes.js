@@ -160,7 +160,7 @@ router.get('/talents', requirePermission('manage_cast'), async (req, res) => {
 });
 
 /**
- * POST /api/owner/talents — Tambah talent baru (otomatis upsert user + update role ke talent)
+ * POST /api/owner/talents — Tambah atau aktifkan kembali Cast (upsert user & talents)
  */
 router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
   try {
@@ -205,16 +205,29 @@ router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
       const inserted = await client.query(
         `INSERT INTO talents (
            telegram_id, stage_name, collection, tagline, bio,
-           vibe_tags, typing_style, active_hours, photos, availability, is_approved
+           vibe_tags, typing_style, active_hours, photos, availability, vacation_mode, is_approved
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'available', TRUE)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'available', FALSE, TRUE)
+         ON CONFLICT (telegram_id) DO UPDATE
+         SET stage_name = EXCLUDED.stage_name,
+             collection = EXCLUDED.collection,
+             tagline = EXCLUDED.tagline,
+             bio = EXCLUDED.bio,
+             vibe_tags = EXCLUDED.vibe_tags,
+             typing_style = EXCLUDED.typing_style,
+             active_hours = EXCLUDED.active_hours,
+             photos = CASE WHEN COALESCE(array_length(EXCLUDED.photos, 1), 0) > 0 THEN EXCLUDED.photos ELSE talents.photos END,
+             availability = 'available',
+             vacation_mode = FALSE,
+             is_approved = TRUE,
+             updated_at = NOW()
          RETURNING *`,
         [telegramId, stageName, collection, tagline, bio, vibeTags, typingStyle, activeHours, photos]
       );
 
       await writeAuditLog(client, {
         actorId: req.user.telegram_id,
-        action: 'create_talent',
+        action: 'upsert_talent',
         targetType: 'talent',
         targetId: inserted.rows[0].id,
         details: { stageName, telegramId, collection }
@@ -225,7 +238,7 @@ router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
 
     return res.json({
       ok: true,
-      message: `Cast ${talent.stage_name} berhasil ditambahkan.`,
+      message: `Cast ${talent.stage_name} berhasil disimpan ke katalog.`,
       talent: { ...talent, status: talent.availability, avatar_url: talent.photos?.[0] || null }
     });
   } catch (err) {
