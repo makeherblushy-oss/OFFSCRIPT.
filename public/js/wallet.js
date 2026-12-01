@@ -5,20 +5,21 @@ window.WalletModule = (() => {
   let ledgerFilter = 'all';
 
   const TX_LABELS = {
-    welcome_bonus: 'Welcome Bonus Member',
-    daily_claim: 'Daily Check-in Reward',
-    daily_checkin: 'Daily Check-in Reward',
-    promo_redeem: 'Redeem Kode Promo',
-    escrow_hold: 'Escrow Reservasi Sesi',
-    booking_hold: 'Escrow Booking Sesi',
-    escrow_release: 'Pengembalian Escrow',
-    booking_refund: 'Refund Sesi Dibatalkan',
-    booking_settlement: 'Settlement Sesi Talent',
-    booking_payout: 'Payout Sesi Talent',
-    gift_sent: 'Kirim Animated Gift',
-    gift_received: 'Terima Animated Gift',
-    owner_adjustment: 'Penyesuaian Saldo Admin',
-    owner_adjust: 'Penyesuaian Saldo Admin'
+    welcome_bonus: 'Welcome Bonus',
+    daily_claim: 'Daily Check-in',
+    daily_checkin: 'Daily Check-in',
+    promo_redeem: 'Promo Redeemed',
+    escrow_hold: 'Escrow Hold',
+    booking_hold: 'Escrow Hold',
+    escrow_release: 'Escrow Released',
+    booking_refund: 'Session Refund',
+    booking_settlement: 'Session Settlement',
+    booking_payout: 'Cast Payout',
+    gift_sent: 'Apresiasi Terkirim',
+    gift_received: 'Apresiasi Diterima',
+    admin_adjust: 'Penyesuaian Saldo',
+    owner_adjustment: 'Penyesuaian Saldo',
+    owner_adjust: 'Penyesuaian Saldo'
   };
 
   function renderLedgerList() {
@@ -30,7 +31,7 @@ window.WalletModule = (() => {
       : cachedTransactions.filter((tx) => tx.tx_type === ledgerFilter);
 
     if (items.length === 0) {
-      ledgerEl.innerHTML = '<div class="empty-state">Belum ada riwayat transaksi MUSE Credits pada kategori ini.</div>';
+      ledgerEl.innerHTML = '<div class="empty-state">Belum ada catatan transaksi pada kategori ini.</div>';
       return;
     }
 
@@ -74,7 +75,7 @@ window.WalletModule = (() => {
         updateBalanceUI(data.balance, typeof data.reservedBalance === 'number' ? data.reservedBalance : null);
       }
 
-      cachedTransactions = data.transactions || data.ledger || [];
+      cachedTransactions = data.history || data.transactions || data.ledger || [];
       renderLedgerList();
     } catch (err) {
       if (ledgerEl) {
@@ -85,21 +86,21 @@ window.WalletModule = (() => {
 
   async function openGiftDrawer(talentId, stageName, contractId = null) {
     openSheet(`
-      <span class="eyebrow">SEND ANIMATED GIFT</span>
+      <span class="eyebrow">GIFT THEATER</span>
       <h2 class="section-heading" style="margin-bottom:6px;">Apresiasi untuk ${escapeHtml(stageName)}</h2>
-      <p class="hero-caption">Pilih hadiah animasi (.webm) untuk dikirim langsung ke talent.</p>
+      <p class="hero-caption">Pilih koleksi animasi untuk dikirimkan secara privat.</p>
       <div id="giftCatalogContainer" class="gift-grid">
         <div class="skeleton-row"></div>
         <div class="skeleton-row"></div>
       </div>
       <div class="form-stack" style="margin-top:10px;">
-        <input type="text" id="giftNoteInput" class="glass-input" placeholder="Tulis pesan singkat (opsional)..." maxlength="120" />
+        <input type="text" id="giftNoteInput" class="glass-input" placeholder="Catatan singkat (opsional)..." maxlength="120" />
         <label class="consent-box" style="margin-bottom:0;">
           <input type="checkbox" id="giftPublicChk" checked />
-          <span>Tampilkan nama saya di Gift Cabinet profil talent</span>
+          <span>Tampilkan nama saya pada Gift Cabinet Cast</span>
         </label>
         <button type="button" id="confirmSendGiftBtn" class="btn-glass-primary btn-full" disabled>
-          Pilih Gift Terlebih Dahulu
+          Pilih Koleksi
         </button>
       </div>
     `);
@@ -114,7 +115,7 @@ window.WalletModule = (() => {
       if (!container || !sendBtn) return;
 
       if (gifts.length === 0) {
-        container.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">Katalog gift belum tersedia.</div>';
+        container.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">Koleksi gift belum tersedia.</div>';
         return;
       }
 
@@ -144,7 +145,7 @@ window.WalletModule = (() => {
       sendBtn.addEventListener('click', async () => {
         if (!selectedGift) return;
         sendBtn.disabled = true;
-        sendBtn.textContent = 'Mengirim Gift...';
+        sendBtn.textContent = 'Mengirim...';
 
         try {
           const message = document.getElementById('giftNoteInput')?.value?.trim() || '';
@@ -171,7 +172,7 @@ window.WalletModule = (() => {
           closeSheet();
           playGiftOverlay(
             giftToPlay.webm_url,
-            `${giftToPlay.name} terkirim untuk ${stageName}!`,
+            `${giftToPlay.name} · Terkirim untuk ${stageName}`,
             giftToPlay.poster_url || ''
           );
           if (window.AgencyApp.state.activeTab === 'you') {
@@ -198,7 +199,7 @@ window.WalletModule = (() => {
       try {
         const res = await window.AgencyAPI.post('/api/wallet/daily-claim');
         updateBalanceUI(res.balance);
-        showToast(res.message || 'Daily check-in berhasil diklaim!');
+        showToast(res.message || 'Check-in harian diklaim.');
         loadWallet();
       } catch (err) {
         showToast(err.message);
@@ -218,7 +219,7 @@ window.WalletModule = (() => {
         const res = await window.AgencyAPI.post('/api/wallet/redeem', { code });
         if (input) input.value = '';
         updateBalanceUI(res.balance);
-        showToast(res.message || 'Kode promo berhasil ditukar!');
+        showToast(res.message || 'Kode promo ditukarkan.');
         loadWallet();
       } catch (err) {
         showToast(err.message);
