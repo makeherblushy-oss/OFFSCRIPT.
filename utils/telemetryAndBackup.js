@@ -1,13 +1,11 @@
 const { InputFile } = require('grammy');
 const env = require('../config/env');
 const { query } = require('../database/db');
-const { getBotInstance, sendSafeMessage } = require('../bot/notifier');
+const { getBotInstance } = require('../bot/notifier');
 
-// Gunakan ERROR_LOG_CHAT_ID (ID grup log, misal: -1001234567890) atau fallback ke OWNER_TELEGRAM_ID
 const LOG_TARGET_CHAT_ID = process.env.ERROR_LOG_CHAT_ID || env.OWNER_TELEGRAM_ID;
 const BACKUP_TARGET_CHAT_ID = process.env.BACKUP_CHAT_ID || env.OWNER_TELEGRAM_ID;
 
-// Anti-spam cache agar error berulang dalam 60 detik tidak membanjiri grup
 const recentErrorCache = new Map();
 const DEDUPE_WINDOW_MS = 60 * 1000;
 
@@ -32,9 +30,6 @@ function shouldSendError(fingerprint) {
   return true;
 }
 
-/**
- * Mengirim detail error ke grup Telegram khusus log
- */
 async function reportErrorToTelegram({
   source = 'API',
   method = '-',
@@ -83,16 +78,11 @@ async function reportErrorToTelegram({
       disable_web_page_preview: true
     });
   } catch (sendErr) {
-    // Hindari infinite loop jika Telegram API sendiri sedang gagal
     process.stderr.write(`[TELEMETRY SEND FAIL] ${sendErr.message}\n`);
   }
 }
 
-/**
- * Middleware Express untuk menangkap 404 endpoint yang tidak ditemukan & 500 error
- */
 function installExpressErrorTelemetry(app) {
-  // 1. Intercept response JSON error (status >= 404 atau 500)
   app.use((req, res, next) => {
     const originalJson = res.json.bind(res);
     res.json = (payload) => {
@@ -117,11 +107,7 @@ function installExpressErrorTelemetry(app) {
   });
 }
 
-/**
- * Pasang di bagian PALING BAWAH server.js (setelah semua app.use('/api/...'))
- */
 function attachFinalErrorHandlers(app) {
-  // Tangkap endpoint /api/* yang tidak cocok dengan route mana pun (404)
   app.use('/api/*', (req, res) => {
     reportErrorToTelegram({
       source: '404_UNMATCHED_ROUTE',
@@ -145,7 +131,6 @@ function attachFinalErrorHandlers(app) {
     });
   });
 
-  // Global uncaught Express error handler
   app.use((err, req, res, _next) => {
     reportErrorToTelegram({
       source: 'UNCAUGHT_EXPRESS',
@@ -170,7 +155,6 @@ function attachFinalErrorHandlers(app) {
     });
   });
 
-  // Tangkap error async di luar Express
   process.on('unhandledRejection', (reason) => {
     const err = reason instanceof Error ? reason : new Error(String(reason));
     console.error('[UNHANDLED REJECTION]', err);
@@ -182,16 +166,12 @@ function attachFinalErrorHandlers(app) {
   });
 }
 
-/**
- * Ekspor seluruh tabel PostgreSQL ke file JSON & kirim ke Telegram Owner
- */
 async function sendDatabaseBackup(triggerLabel = 'WEEKLY_AUTO') {
   const bot = getBotInstance();
   if (!bot || !BACKUP_TARGET_CHAT_ID) {
     throw new Error('Bot atau BACKUP_CHAT_ID / OWNER_TELEGRAM_ID belum dikonfigurasi.');
   }
 
-  // Ambil daftar seluruh tabel di schema public secara dinamis
   const tablesRes = await query(
     `SELECT tablename
      FROM pg_tables
@@ -212,7 +192,6 @@ async function sendDatabaseBackup(triggerLabel = 'WEEKLY_AUTO') {
 
   let totalRows = 0;
   for (const tableName of tables) {
-    // Nama tabel berasal langsung dari pg_tables sistem
     const rowsRes = await query(`SELECT * FROM "${tableName}"`);
     dump.tables[tableName] = rowsRes.rows;
     totalRows += rowsRes.rowCount || 0;
@@ -244,13 +223,9 @@ async function sendDatabaseBackup(triggerLabel = 'WEEKLY_AUTO') {
   return { fileName, tableCount: tables.length, totalRows };
 }
 
-/**
- * Scheduler otomatis: cek setiap 6 jam apakah sudah lewat 7 hari sejak backup terakhir
- * (Tahan restart Railway karena waktu backup terakhir disimpan di tabel audit_logs)
- */
 function startWeeklyBackupScheduler() {
   const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-  const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // Cek tiap 6 jam
+  const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
   async function checkAndRunBackup() {
     try {
@@ -288,7 +263,6 @@ function startWeeklyBackupScheduler() {
     }
   }
 
-  // Jalankan pengecekan pertama 30 detik setelah bot siap, lalu rutin tiap 6 jam
   setTimeout(checkAndRunBackup, 30 * 1000);
   setInterval(checkAndRunBackup, CHECK_INTERVAL_MS);
 }
