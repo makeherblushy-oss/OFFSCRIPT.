@@ -8,7 +8,7 @@ const {
   settleEscrowMuse
 } = require('../database/ledger');
 const { requireTermsAccepted, ACTIVE_RULES_VERSION } = require('../middleware/rbac');
-const { notifyTalentNewRequest, sendSafeMessage } = require('../bot/notifier');
+const { notifyTalentNewBooking, sendSafeMessage } = require('../bot/notifier');
 
 const router = express.Router();
 
@@ -149,7 +149,7 @@ router.post('/', requireTermsAccepted, async (req, res) => {
         res,
         400,
         'CONSENT_REQUIRED',
-        'Anda wajib menyetujui seluruh poin kontrak sesi dan boundaries sebelum checkout.'
+        'Setujui seluruh poin kontrak sesi dan boundaries sebelum melanjutkan.'
       );
     }
 
@@ -168,7 +168,6 @@ router.post('/', requireTermsAccepted, async (req, res) => {
         throw new Error('TALENT_UNAVAILABLE');
       }
 
-      // Cek blokir antar pengguna
       const blockRes = await client.query(
         `SELECT 1 FROM blocked_users
          WHERE (blocker_id = $1 AND blocked_id = $2)
@@ -179,7 +178,6 @@ router.post('/', requireTermsAccepted, async (req, res) => {
         throw new Error('INTERACTION_BLOCKED');
       }
 
-      // Cek kapasitas sesi aktif/berjalan milik talent
       const talentLoadRes = await client.query(
         `SELECT COUNT(*)::int AS active_count
          FROM contracts
@@ -288,32 +286,33 @@ router.post('/', requireTermsAccepted, async (req, res) => {
       return { contract: newContract, talent, pkg };
     });
 
-    await notifyTalentNewRequest(
+    await notifyTalentNewBooking(
       created.talent.telegram_id,
       created.contract,
+      req.user.first_name || req.user.username || 'Member',
       created.pkg.name
     );
 
     return res.json({
       ok: true,
       contract: created.contract,
-      message: `Tiket ${created.contract.contract_code} terkirim. Menunggu konfirmasi talent.`
+      message: `${created.contract.contract_code} terkirim · Menunggu konfirmasi Cast.`
     });
   } catch (err) {
     const map = {
-      TALENT_NOT_FOUND: 'Talent tidak ditemukan.',
-      SELF_BOOKING_FORBIDDEN: 'Anda tidak dapat memesan profil sendiri.',
-      TALENT_UNAVAILABLE: 'Talent sedang tidak membuka slot saat ini.',
-      TALENT_CAPACITY_FULL: 'Kapasitas sesi aktif talent sedang penuh.',
-      INTERACTION_BLOCKED: 'Interaksi dengan talent ini tidak tersedia.',
+      TALENT_NOT_FOUND: 'Cast tidak ditemukan.',
+      SELF_BOOKING_FORBIDDEN: 'Tidak dapat memesan profil sendiri.',
+      TALENT_UNAVAILABLE: 'Cast sedang tidak membuka slot saat ini.',
+      TALENT_CAPACITY_FULL: 'Kapasitas sesi aktif Cast sedang penuh.',
+      INTERACTION_BLOCKED: 'Interaksi dengan Cast ini tidak tersedia.',
       PACKAGE_NOT_FOUND: 'Paket layanan tidak tersedia.',
-      ADULT_ONLY_PACKAGE: 'Paket ini khusus untuk anggota dewasa (18+) terverifikasi.',
-      MAX_ACTIVE_BOOKINGS: 'Anda masih memiliki 2 sesi aktif/menunggu konfirmasi.',
-      INVALID_SCHEDULE_TIME: 'Format waktu jadwal tidak valid.',
-      INSUFFICIENT_MUSE: `Saldo ${env.CURRENCY_NAME} tersedia Anda tidak mencukupi.`
+      ADULT_ONLY_PACKAGE: 'Paket ini khusus untuk anggota terverifikasi 18+.',
+      MAX_ACTIVE_BOOKINGS: 'Batas maksimal 2 sesi aktif/menunggu konfirmasi telah tercapai.',
+      INVALID_SCHEDULE_TIME: 'Format jadwal tidak valid.',
+      INSUFFICIENT_MUSE: `Saldo ${env.CURRENCY_NAME} tersedia tidak mencukupi.`
     };
     const code = map[err.message] ? err.message : 'BOOKING_CREATE_FAILED';
-    const msg = map[err.message] || 'Gagal membuat booking.';
+    const msg = map[err.message] || 'Gagal membuat reservasi.';
     return sendError(req, res, 400, code, msg);
   }
 });
@@ -383,7 +382,7 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
           metadata: { refunded: shouldRefund, reason }
         });
 
-        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id, stage_name: c.stage_name };
       }
 
       if (action === 'reschedule') {
@@ -421,7 +420,7 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
           metadata: payload
         });
 
-        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id, stage_name: c.stage_name };
       }
 
       if (action === 'confirm_change') {
@@ -451,7 +450,7 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
           metadata: { confirmedStartAt: c.reschedule_payload.proposedStartAt }
         });
 
-        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id, stage_name: c.stage_name };
       }
 
       if (action === 'start') {
@@ -473,7 +472,7 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
           metadata: { endsAt: endsAt.toISOString() }
         });
 
-        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id, stage_name: c.stage_name };
       }
 
       if (action === 'pause') {
@@ -495,7 +494,7 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
           metadata: { remainingSeconds: rem }
         });
 
-        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id, stage_name: c.stage_name };
       }
 
       if (action === 'resume') {
@@ -518,7 +517,7 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
           metadata: { newEndsAt: newEndsAt.toISOString() }
         });
 
-        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id, stage_name: c.stage_name };
       }
 
       if (action === 'complete') {
@@ -557,7 +556,7 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
           metadata: { settled: shouldSettle, payout: c.price }
         });
 
-        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id, stage_name: c.stage_name };
       }
 
       if (action === 'stop_safety') {
@@ -585,17 +584,33 @@ router.post('/:id/action', requireTermsAccepted, async (req, res) => {
           metadata: { reason: cleanReason }
         });
 
-        return { ...r.rows[0], talent_tg_id: c.talent_tg_id };
+        return { ...r.rows[0], talent_tg_id: c.talent_tg_id, stage_name: c.stage_name };
       }
 
       throw new Error('UNKNOWN_ACTION');
     });
 
+    if (action === 'cancel') {
+      const targetNotify = String(updated.client_id) === tgId ? updated.talent_tg_id : updated.client_id;
+      await sendSafeMessage(
+        targetNotify,
+        `<b>RESERVASI DIBATALKAN</b>  ·  <code>${updated.contract_code}</code>\n\nKontrak sesi telah dibatalkan sebelum dimulai.`
+      );
+    }
+
+    if (action === 'complete') {
+      const targetNotify = String(updated.client_id) === tgId ? updated.talent_tg_id : updated.client_id;
+      await sendSafeMessage(
+        targetNotify,
+        `<b>SESI SELESAI</b>  ·  <code>${updated.contract_code}</code>\n\nKontrak sesi telah ditutup. Terima kasih telah menjaga etika interaksi di ${env.AGENCY_NAME}.`
+      );
+    }
+
     if (action === 'stop_safety') {
       const targetNotify = String(updated.client_id) === tgId ? updated.talent_tg_id : updated.client_id;
       await sendSafeMessage(
         targetNotify,
-        `⚠️ <b>SINYAL STOP AKTIF</b> pada kontrak <code>${updated.contract_code}</code>. Sesi dihentikan sementara untuk peninjauan keselamatan oleh moderasi.`
+        `<b>SAFETY STOP</b>  ·  <code>${updated.contract_code}</code>\n\nSesi dihentikan sementara dan diteruskan ke tim moderasi untuk peninjauan.`
       );
     }
 
@@ -617,7 +632,7 @@ router.post('/:id/review', requireTermsAccepted, async (req, res) => {
     const numRating = parseInt(rating, 10);
 
     if (!numRating || numRating < 1 || numRating > 5) {
-      return sendError(req, res, 400, 'INVALID_RATING', 'Pilih rating bintang 1 sampai 5.');
+      return sendError(req, res, 400, 'INVALID_RATING', 'Pilih penilaian 1 hingga 5.');
     }
 
     const contractRes = await query(
@@ -630,10 +645,10 @@ router.post('/:id/review', requireTermsAccepted, async (req, res) => {
     const c = contractRes.rows[0];
 
     if (String(c.client_id) !== String(req.user.telegram_id)) {
-      return sendError(req, res, 403, 'FORBIDDEN', 'Hanya klien pemesan yang dapat menulis ulasan.');
+      return sendError(req, res, 403, 'FORBIDDEN', 'Hanya klien pemesan yang dapat memberikan ulasan.');
     }
     if (c.status !== 'completed') {
-      return sendError(req, res, 400, 'SESSION_NOT_COMPLETED', 'Ulasan hanya dapat diberikan setelah sesi selesai.');
+      return sendError(req, res, 400, 'SESSION_NOT_COMPLETED', 'Ulasan tersedia setelah sesi selesai.');
     }
 
     await query(
@@ -643,7 +658,7 @@ router.post('/:id/review', requireTermsAccepted, async (req, res) => {
       [c.id, req.user.telegram_id, c.talent_id, numRating, String(comment || '').trim().slice(0, 300) || null]
     );
 
-    return res.json({ ok: true, message: 'Terima kasih atas ulasan Anda.' });
+    return res.json({ ok: true, message: 'Ulasan tersimpan.' });
   } catch (err) {
     console.error(`[BOOKING REVIEW] [${req.requestId}]`, err.message);
     return sendError(req, res, 500, 'REVIEW_SAVE_FAILED', 'Gagal menyimpan ulasan.');
