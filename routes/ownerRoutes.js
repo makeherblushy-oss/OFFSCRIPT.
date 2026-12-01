@@ -166,8 +166,9 @@ router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
   try {
     const stageName = String(req.body.stageName || '').trim().slice(0, 100);
     const telegramId = String(req.body.telegramId || '').trim();
-    const telegramUsername = req.body.telegramUsername
-      ? String(req.body.telegramUsername).trim().replace(/^@/, '')
+    const rawUsername = req.body.telegramUsername || req.body.username;
+    const telegramUsername = rawUsername
+      ? String(rawUsername).trim().replace(/^@/, '')
       : null;
     const collection = String(req.body.collection || 'NEW WAVE').trim().toUpperCase();
     const tagline = String(req.body.tagline || '').trim().slice(0, 180);
@@ -175,7 +176,9 @@ router.post('/talents', requirePermission('manage_cast'), async (req, res) => {
     const typingStyle = String(req.body.typingStyle || 'Casual & Banter').trim().slice(0, 64);
     const activeHours = String(req.body.activeHours || '19.00 - 23.00 WIB').trim().slice(0, 64);
     const avatarUrl = req.body.avatarUrl ? String(req.body.avatarUrl).trim() : null;
-    const photos = avatarUrl ? [avatarUrl] : [];
+    const photos = Array.isArray(req.body.photos) && req.body.photos.length > 0
+      ? req.body.photos.map((p) => String(p).trim()).filter(Boolean)
+      : (avatarUrl ? [avatarUrl] : []);
     const vibeTags = Array.isArray(req.body.vibeTags)
       ? req.body.vibeTags.map((v) => String(v).trim()).filter(Boolean)
       : String(req.body.vibeTags || '')
@@ -384,6 +387,12 @@ router.delete('/packages/:id', requirePermission('manage_cast'), async (req, res
   try {
     const id = Number(req.params.id);
     await query('UPDATE service_packages SET is_active = FALSE, updated_at = NOW() WHERE id = $1', [id]);
+    await writeAuditLog(query, {
+      actorId: req.user.telegram_id,
+      action: 'deactivate_package',
+      targetType: 'package',
+      targetId: id
+    });
     return res.json({ ok: true });
   } catch (err) {
     console.error(`[OWNER DEL PKG ERROR] [${req.requestId}]`, err.message);
@@ -426,6 +435,26 @@ router.post('/gifts', requirePermission('manage_gifts'), async (req, res) => {
   } catch (err) {
     console.error(`[OWNER ADD GIFT ERROR] [${req.requestId}]`, err.message);
     return sendError(req, res, 500, 'GIFT_CREATE_FAILED', 'Gagal menyimpan gift.');
+  }
+});
+
+/**
+ * DELETE /api/owner/gifts/:id — Nonaktifkan Animated Gift dari katalog
+ */
+router.delete('/gifts/:id', requirePermission('manage_gifts'), async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    await query('UPDATE gifts SET is_active = FALSE WHERE id = $1', [id]);
+    await writeAuditLog(query, {
+      actorId: req.user.telegram_id,
+      action: 'deactivate_gift',
+      targetType: 'gift',
+      targetId: id
+    });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error(`[OWNER DEL GIFT ERROR] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'GIFT_DEACTIVATE_FAILED', 'Gagal menonaktifkan gift.');
   }
 });
 
@@ -558,7 +587,38 @@ router.get('/reports', requirePermission('handle_disputes'), async (req, res) =>
 });
 
 /**
- * POST /api/owner/disputes/:id/resolve — Penyelesaian sengketa sesi
+ * PATCH /api/owner/reports/:id — Perbarui status laporan moderasi
+ */
+router.patch('/reports/:id', requirePermission('handle_disputes'), async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const status = ['reviewing', 'resolved', 'dismissed'].includes(req.body.status)
+      ? req.body.status
+      : null;
+    if (!status) {
+      return sendError(req, res, 400, 'INVALID_STATUS', 'Status laporan tidak valid.');
+    }
+
+    const updated = await query(
+      `UPDATE reports SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+      [status, id]
+    );
+    await writeAuditLog(query, {
+      actorId: req.user.telegram_id,
+      action: 'update_report_status',
+      targetType: 'report',
+      targetId: id,
+      details: { status }
+    });
+    return res.json({ ok: true, report: updated.rows[0] });
+  } catch (err) {
+    console.error(`[OWNER PATCH REPORT ERROR] [${req.requestId}]`, err.message);
+    return sendError(req, res, 500, 'REPORT_UPDATE_FAILED', 'Gagal memperbarui status laporan.');
+  }
+});
+
+/**
+ * POST /api/owner/disputes/:id/resolve — Penyelesaian sengketa sesi (full_refund | full_payout | partial_refund)
  */
 router.post('/disputes/:id/resolve', requirePermission('handle_disputes'), async (req, res) => {
   try {
