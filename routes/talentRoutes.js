@@ -6,10 +6,11 @@ const multer = require('multer');
 const { query, withTransaction } = require('../database/db');
 const { releaseEscrowMuse } = require('../database/ledger');
 const { notifyClientBookingAccepted, notifyClientBookingDeclined } = require('../bot/notifier');
+const { reportErrorToTelegram } = require('../utils/telemetryAndBackup');
 
 const router = express.Router();
 
-const uploadDir = path.join(__dirname, '..', 'public', 'uploads');
+const uploadDir = process.env.UPLOAD_DIR || path.join(__dirname, '..', 'public', 'uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
 
 const storage = multer.diskStorage({
@@ -34,7 +35,21 @@ const upload = multer({
   }
 });
 
-function sendError(req, res, statusCode, code, message) {
+function sendError(req, res, statusCode, code, message, rawErr = null) {
+  if (statusCode >= 500 && rawErr) {
+    reportErrorToTelegram({
+      source: 'TALENT_ROUTE_500',
+      method: req.method,
+      path: req.originalUrl,
+      statusCode,
+      requestId: req.requestId || '-',
+      userId: req.user?.telegram_id || 'anonymous',
+      userRole: req.user?.role || '-',
+      message: `[${code}] ${rawErr.message || message}`,
+      stack: rawErr.stack,
+      body: req.body
+    });
+  }
   return res.status(statusCode).json({
     ok: false,
     error: { code, message },
@@ -70,8 +85,8 @@ async function requireTalentOrOwner(req, res, next) {
     req.talent = talent;
     return next();
   } catch (err) {
-    console.error(`[TALENT AUTH ERROR] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'TALENT_AUTH_FAILED', 'Gagal memverifikasi profil talent.');
+    console.error(`[TALENT AUTH ERROR] [${req.requestId}]`, err);
+    return sendError(req, res, 500, 'TALENT_AUTH_FAILED', 'Gagal memverifikasi profil talent.', err);
   }
 }
 
@@ -106,19 +121,21 @@ router.get('/me', async (req, res) => {
 
     const [pkgRes, incomingRes, statsRes, giftsRes] = await Promise.all([
       query(
-        `SELECT id, talent_id, name, name AS title, description, deliverables, exclusions,
-                duration_minutes, price_muse, price_stars, is_adult_only, is_approved, is_active, created_at
+        `SELECT *
          FROM service_packages
          WHERE talent_id = $1 AND is_active = TRUE
          ORDER BY price_muse ASC, id ASC`,
         [req.talent.id]
       ),
       query(
-        `SELECT c.id, c.contract_code, c.status, c.price, c.duration_minutes,
-                c.client_notes, c.package_snapshot, c.request_expires_at, c.created_at,
-                u.first_name AS client_name, u.username AS client_username
+        `SELECT c.*,
+                u.first_name AS client_name,
+                u.username AS client_username,
+                p.duration_minutes AS pkg_duration_minutes,
+                p.name AS pkg_name
          FROM contracts c
-         JOIN users u ON u.telegram_id = c.client_id
+         LEFT JOIN users u ON u.telegram_id = c.client_id
+         LEFT JOIN service_packages p ON p.id = c.package_id
          WHERE c.talent_id = $1 AND c.status IN ('requested', 'reschedule_proposed')
          ORDER BY c.created_at DESC`,
         [req.talent.id]
@@ -134,18 +151,31 @@ router.get('/me', async (req, res) => {
         [req.talent.id]
       ),
       query(
-        `SELECT gt.id, gt.amount, gt.message, gt.is_public, gt.talent_cabinet_visible, gt.created_at,
-                g.name AS gift_name, g.webm_url, g.poster_url,
-                CASE WHEN gt.is_public THEN u.first_name ELSE 'Pengagum Rahasia' END AS sender_name
+        `SELECT gt.*,
+                g.name AS gift_name,
+                g.webm_url,
+                g.poster_url,
+                CASE WHEN gt.is_public THEN COALESCE(u.first_name, 'Member') ELSE 'Pengagum Rahasia' END AS sender_name
          FROM gift_transactions gt
-         JOIN gifts g ON g.id = gt.gift_id
-         JOIN users u ON u.telegram_id = gt.sender_id
+         LEFT JOIN gifts g ON g.id = gt.gift_id
+         LEFT JOIN users u ON u.telegram_id = gt.sender_id
          WHERE gt.talent_id = $1
          ORDER BY gt.created_at DESC
          LIMIT 20`,
         [req.talent.id]
-      )
+      ).catch(() => ({ rows: [] }))
     ]);
+
+    const packages = pkgRes.rows.map((p) => ({
+      ...p,
+      title: p.title || p.name
+    }));
+
+    const incomingRequests = incomingRes.rows.map((c) => ({
+      ...c,
+      duration_minutes: c.duration_minutes || c.package_snapshot?.duration_minutes || c.pkg_duration_minutes || 45,
+      package_snapshot: c.package_snapshot || { name: c.pkg_name || 'Session Package' }
+    }));
 
     return res.json({
       ok: true,
@@ -154,14 +184,26 @@ router.get('/me', async (req, res) => {
         status: req.talent.availability,
         avatar_url: req.talent.photos?.[0] || null
       },
-      packages: pkgRes.rows,
-      incomingRequests: incomingRes.rows,
-      stats: statsRes.rows[0],
+      packages,
+      incomingRequests,
+      stats: statsRes.rows[0] || {
+        pending_requests: 0,
+        active_sessions: 0,
+        completed_sessions: 0,
+        total_earned_muse: 0
+      },
       gifts: giftsRes.rows
     });
   } catch (err) {
-    console.error(`[TALENT ME ERROR] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'TALENT_STUDIO_LOAD_FAILED', 'Gagal memuat data studio talent.');
+    console.error(`[TALENT ME ERROR] [${req.requestId}]`, err);
+    return sendError(
+      req,
+      res,
+      500,
+      'TALENT_STUDIO_LOAD_FAILED',
+      `Gagal memuat data studio talent: ${err.message}`,
+      err
+    );
   }
 });
 
@@ -185,7 +227,7 @@ router.patch('/status', async (req, res) => {
     const nextAvailability = mappedStatus || req.talent.availability;
     const nextVacation = req.body.vacationMode !== undefined
       ? Boolean(req.body.vacationMode)
-      : req.talent.vacation_mode;
+      : (nextAvailability === 'rest' ? true : (nextAvailability === 'available' ? false : req.talent.vacation_mode));
 
     const updated = await query(
       `UPDATE talents
@@ -204,8 +246,8 @@ router.patch('/status', async (req, res) => {
       }
     });
   } catch (err) {
-    console.error(`[TALENT STATUS ERROR] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'TALENT_STATUS_FAILED', 'Gagal memperbarui status ketersediaan.');
+    console.error(`[TALENT STATUS ERROR] [${req.requestId}]`, err);
+    return sendError(req, res, 500, 'TALENT_STATUS_FAILED', 'Gagal memperbarui status ketersediaan.', err);
   }
 });
 
@@ -228,6 +270,10 @@ router.patch('/profile', async (req, res) => {
       }
       availability = norm;
     }
+
+    const nextVacation = availability === 'rest'
+      ? true
+      : (availability === 'available' ? false : req.talent.vacation_mode);
 
     const stageName = req.body.stageName !== undefined
       ? String(req.body.stageName).trim().slice(0, 100)
@@ -288,8 +334,9 @@ router.patch('/profile', async (req, res) => {
            chat_preview = $9::jsonb,
            photos = $10,
            availability = $11,
+           vacation_mode = $12,
            updated_at = NOW()
-       WHERE id = $12
+       WHERE id = $13
        RETURNING *`,
       [
         stageName || req.talent.stage_name,
@@ -303,6 +350,7 @@ router.patch('/profile', async (req, res) => {
         JSON.stringify(chatPreview || []),
         photos,
         availability,
+        nextVacation,
         req.talent.id
       ]
     );
@@ -316,8 +364,8 @@ router.patch('/profile', async (req, res) => {
       }
     });
   } catch (err) {
-    console.error(`[TALENT PROFILE ERROR] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'TALENT_PROFILE_FAILED', 'Gagal memperbarui profil talent.');
+    console.error(`[TALENT PROFILE ERROR] [${req.requestId}]`, err);
+    return sendError(req, res, 500, 'TALENT_PROFILE_FAILED', 'Gagal memperbarui profil talent.', err);
   }
 });
 
@@ -336,8 +384,8 @@ router.get('/availability', async (req, res) => {
     );
     return res.json({ ok: true, timezone: req.talent.timezone, slots: slotsRes.rows });
   } catch (err) {
-    console.error(`[TALENT AVAIL GET] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'AVAILABILITY_LOAD_FAILED', 'Gagal memuat jadwal.');
+    console.error(`[TALENT AVAIL GET] [${req.requestId}]`, err);
+    return sendError(req, res, 500, 'AVAILABILITY_LOAD_FAILED', 'Gagal memuat jadwal.', err);
   }
 });
 
@@ -370,7 +418,7 @@ router.put('/availability', async (req, res) => {
 
     return res.json({ ok: true, message: 'Jadwal ketersediaan berhasil disimpan.' });
   } catch (err) {
-    console.error(`[TALENT AVAIL PUT] [${req.requestId}]`, err.message);
+    console.error(`[TALENT AVAIL PUT] [${req.requestId}]`, err);
     return sendError(req, res, 400, 'AVAILABILITY_SAVE_FAILED', 'Gagal menyimpan jadwal.');
   }
 });
@@ -388,12 +436,6 @@ router.post('/packages', async (req, res) => {
     const durationMinutes = Math.max(5, Number(req.body.durationMinutes || 60));
     const priceMuse = Math.max(1, Number(req.body.priceMuse || 50));
     const isAdultOnly = Boolean(req.body.isAdultOnly);
-    const deliverables = Array.isArray(req.body.deliverables)
-      ? req.body.deliverables.map((d) => String(d).trim()).filter(Boolean)
-      : [];
-    const exclusions = Array.isArray(req.body.exclusions)
-      ? req.body.exclusions.map((e) => String(e).trim()).filter(Boolean)
-      : [];
 
     if (!name) {
       return sendError(req, res, 400, 'PACKAGE_NAME_REQUIRED', 'Judul paket wajib diisi.');
@@ -401,18 +443,17 @@ router.post('/packages', async (req, res) => {
 
     const inserted = await query(
       `INSERT INTO service_packages (
-         talent_id, name, description, deliverables, exclusions,
-         duration_minutes, price_muse, is_adult_only, is_approved, is_active
+         talent_id, name, description, duration_minutes, price_muse, is_adult_only, is_approved, is_active
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, TRUE)
+       VALUES ($1, $2, $3, $4, $5, $6, TRUE, TRUE)
        RETURNING *, name AS title`,
-      [req.talent.id, name, description, deliverables, exclusions, durationMinutes, priceMuse, isAdultOnly]
+      [req.talent.id, name, description, durationMinutes, priceMuse, isAdultOnly]
     );
 
     return res.json({ ok: true, package: inserted.rows[0] });
   } catch (err) {
-    console.error(`[TALENT ADD PKG ERROR] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'PACKAGE_CREATE_FAILED', 'Gagal menambah paket sesi.');
+    console.error(`[TALENT ADD PKG ERROR] [${req.requestId}]`, err);
+    return sendError(req, res, 500, 'PACKAGE_CREATE_FAILED', 'Gagal menambah paket sesi.', err);
   }
 });
 
@@ -432,8 +473,8 @@ router.delete('/packages/:pkgId', async (req, res) => {
     );
     return res.json({ ok: true });
   } catch (err) {
-    console.error(`[TALENT DEL PKG ERROR] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'PACKAGE_ARCHIVE_FAILED', 'Gagal mengarsipkan paket sesi.');
+    console.error(`[TALENT DEL PKG ERROR] [${req.requestId}]`, err);
+    return sendError(req, res, 500, 'PACKAGE_ARCHIVE_FAILED', 'Gagal mengarsipkan paket sesi.', err);
   }
 });
 
@@ -548,7 +589,7 @@ router.post('/bookings/:contractId/respond', async (req, res) => {
       contract: outcome.contract
     });
   } catch (err) {
-    console.error(`[TALENT BOOKING RESPOND] [${req.requestId}]`, err.message);
+    console.error(`[TALENT BOOKING RESPOND] [${req.requestId}]`, err);
     return sendError(req, res, 400, err.message || 'RESPOND_FAILED', `Gagal memproses keputusan: ${err.message}`);
   }
 });
@@ -573,8 +614,8 @@ router.patch('/gifts/:giftTxId/visibility', async (req, res) => {
     }
     return res.json({ ok: true, giftTransaction: updated.rows[0] });
   } catch (err) {
-    console.error(`[TALENT GIFT VISIBILITY] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'GIFT_VISIBILITY_FAILED', 'Gagal memperbarui visibilitas hadiah.');
+    console.error(`[TALENT GIFT VISIBILITY] [${req.requestId}]`, err);
+    return sendError(req, res, 500, 'GIFT_VISIBILITY_FAILED', 'Gagal memperbarui visibilitas hadiah.', err);
   }
 });
 
@@ -610,8 +651,8 @@ router.post('/moments', async (req, res) => {
 
     return res.json({ ok: true, moment: inserted.rows[0] });
   } catch (err) {
-    console.error(`[TALENT MOMENT ERROR] [${req.requestId}]`, err.message);
-    return sendError(req, res, 500, 'MOMENT_CREATE_FAILED', 'Gagal mempublikasikan Moment.');
+    console.error(`[TALENT MOMENT ERROR] [${req.requestId}]`, err);
+    return sendError(req, res, 500, 'MOMENT_CREATE_FAILED', 'Gagal mempublikasikan Moment.', err);
   }
 });
 
