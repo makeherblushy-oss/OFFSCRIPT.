@@ -16,6 +16,11 @@ function escapeHtml(str) {
     .replace(/>/g, '>');
 }
 
+function getValidActorBigInt() {
+  const raw = String(env.OWNER_TELEGRAM_ID || '').trim();
+  return /^\d+$/.test(raw) ? raw : null;
+}
+
 function shouldSendError(fingerprint) {
   const now = Date.now();
   const lastSent = recentErrorCache.get(fingerprint);
@@ -220,7 +225,22 @@ async function sendDatabaseBackup(triggerLabel = 'WEEKLY_AUTO') {
     }
   );
 
-  return { fileName, tableCount: tables.length, totalRows };
+  const info = { fileName, tableCount: tables.length, totalRows };
+
+  await query(
+    `INSERT INTO audit_logs (actor_id, action, target_type, target_id, reason, details)
+     VALUES ($1, 'database_weekly_backup', 'database', $2, $3, $4::jsonb)`,
+    [
+      getValidActorBigInt(),
+      info.fileName,
+      `Database backup (${triggerLabel})`,
+      JSON.stringify(info)
+    ]
+  ).catch((err) => {
+    console.warn('[BACKUP AUDIT LOG WARN]', err.message);
+  });
+
+  return info;
 }
 
 function startWeeklyBackupScheduler() {
@@ -242,16 +262,7 @@ function startWeeklyBackupScheduler() {
         : 0;
 
       if (Date.now() - lastBackupAt >= SEVEN_DAYS_MS) {
-        const info = await sendDatabaseBackup('WEEKLY_AUTO');
-        await query(
-          `INSERT INTO audit_logs (actor_id, action, target_type, target_id, reason, details)
-           VALUES ($1, 'database_weekly_backup', 'database', $2, 'Scheduled 7-day backup', $3::jsonb)`,
-          [
-            String(env.OWNER_TELEGRAM_ID || 'system'),
-            info.fileName,
-            JSON.stringify(info)
-          ]
-        );
+        await sendDatabaseBackup('WEEKLY_AUTO');
       }
     } catch (err) {
       console.error('[WEEKLY BACKUP ERROR]', err.message);
